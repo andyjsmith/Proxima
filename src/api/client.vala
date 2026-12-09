@@ -905,6 +905,434 @@ public class ProxmoxApi : Object {
             http.authority (), console_base (node, vmid, kind), query);
     }
 
+    // -- creating guests -----------------------------------------------
+
+    /* POST /nodes/{node}/qemu or /lxc with a create (or restore) form. */
+    public JsonValue? create_guest (string node, string kind, FormData form) throws ApiError {
+        return post ("/nodes/%s/%s".printf (node, kind), form);
+    }
+
+    /* Turn a stopped guest into a template. Cannot be undone. */
+    public JsonValue? convert_to_template (string node, int64 vmid, string kind = "qemu") throws ApiError {
+        return post ("/nodes/%s/%s/%lld/template".printf (node, kind, vmid));
+    }
+
+    /* Resource pools, for the create dialogs. */
+    public string[] pools () throws ApiError {
+        string[] names = {};
+        foreach (var row in rows_of (get ("/pools"))) {
+            var name = row.get_str ("poolid");
+            if (name != "") {
+                names += name;
+            }
+        }
+        return names;
+    }
+
+    // -- storage content -----------------------------------------------
+
+    /* What a storage holds: 'iso', 'vztmpl', 'backup', 'images',
+     * 'rootdir', 'import', 'snippets', or everything when null. */
+    public JsonValue[] storage_content (string node, string storage, string? content = null,
+                                        int64 vmid = -1) throws ApiError {
+        var params = new FormData ();
+        if (content != null) {
+            params.add ("content", content);
+        }
+        if (vmid > 0) {
+            params.add_int ("vmid", vmid);
+        }
+        return rows_of (get ("/nodes/%s/storage/%s/content".printf (node, storage), params));
+    }
+
+    public JsonValue? delete_volume (string node, string storage, string volid) throws ApiError {
+        return delete ("/nodes/%s/storage/%s/content/%s".printf (node, storage, Uri.escape_string (volid, null)));
+    }
+
+    /* Change a backup's notes or protection flag. */
+    public JsonValue? update_volume (string node, string storage, string volid, string? notes,
+                                     int protect = -1) throws ApiError {
+        var data = new FormData ();
+        if (notes != null) {
+            data.add ("notes", notes);
+        }
+        if (protect >= 0) {
+            data.add_int ("protected", protect);
+        }
+        return put ("/nodes/%s/storage/%s/content/%s".printf (node, storage, Uri.escape_string (volid, null)), data);
+    }
+
+    /* What a URL will download as, so the dialog can fill in the name. */
+    public JsonValue query_url_metadata (string node, string url, bool verify = true) throws ApiError {
+        var params = new FormData ().add ("url", url);
+        if (!verify) {
+            params.add_int ("verify-certificates", 0);
+        }
+        return object_or_empty (get ("/nodes/%s/query-url-metadata".printf (node), params));
+    }
+
+    /* Have the node fetch a URL into a storage. 'content' is 'iso',
+     * 'vztmpl' or 'import'. */
+    public JsonValue? download_url (string node, string storage, string content, string url, string filename,
+                                    string? checksum = null, string? algorithm = null,
+                                    bool verify = true, string? compression = null) throws ApiError {
+        var data = new FormData ()
+            .add ("content", content)
+            .add ("url", url)
+            .add ("filename", filename);
+        if (checksum != null && checksum != "" && algorithm != null && algorithm != "") {
+            data.add ("checksum", checksum);
+            data.add ("checksum-algorithm", algorithm);
+        }
+        if (!verify) {
+            data.add_int ("verify-certificates", 0);
+        }
+        if (compression != null && compression != "") {
+            data.add ("compression", compression);
+        }
+        return post ("/nodes/%s/storage/%s/download-url".printf (node, storage), data);
+    }
+
+    /* Upload a local file into a storage. Returns the import task's reply. */
+    public JsonValue? upload_file (string node, string storage, string content, File file,
+                                   HttpsClient.UploadProgress? progress = null) throws ApiError {
+        ensure_ticket ();
+        var boundary = "----proxima%08x%08x".printf (Random.next_int (), Random.next_int ());
+        var name = file.get_basename () ?? "upload";
+        var safe = name.replace ("\"", "_").replace ("\r", "_").replace ("\n", "_");
+        var prefix = "--%s\r\nContent-Disposition: form-data; name=\"content\"\r\n\r\n%s\r\n".printf (boundary, content)
+            + "--%s\r\nContent-Disposition: form-data; name=\"filename\"; filename=\"%s\"\r\n".printf (boundary, safe)
+            + "Content-Type: application/octet-stream\r\n\r\n";
+        var suffix = "\r\n--%s--\r\n".printf (boundary);
+        string[] headers = {
+            "Accept: application/json",
+            "User-Agent: proxima/0.1",
+            "Content-Type: multipart/form-data; boundary=" + boundary,
+        };
+        ticket_lock.lock ();
+        headers += "Cookie: PVEAuthCookie=" + (_ticket ?? "");
+        if (_csrf != null) {
+            headers += "CSRFPreventionToken: " + _csrf;
+        }
+        ticket_lock.unlock ();
+        var target = "/api2/json/nodes/%s/storage/%s/upload".printf (node, storage);
+        var response = http.upload (target, headers, new Bytes (prefix.data), file, new Bytes (suffix.data),
+                                    progress);
+        if (response.status >= 300) {
+            throw http_error (response);
+        }
+        try {
+            return unwrap (JsonValue.parse_bytes (response.body));
+        } catch (JsonError e) {
+            return null;
+        }
+    }
+
+    /* The appliance index: container templates the node can download. */
+    public JsonValue[] appliance_templates (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/aplinfo".printf (node)));
+    }
+
+    public JsonValue? download_appliance (string node, string storage, string template) throws ApiError {
+        return post ("/nodes/%s/aplinfo".printf (node),
+                     new FormData ().add ("storage", storage).add ("template", template));
+    }
+
+    // -- disks -----------------------------------------------------------
+
+    /* Grow a disk. 'size' is absolute ("40G") or relative ("+8G"). */
+    public JsonValue? resize_disk (string node, int64 vmid, string disk, string size,
+                                   string kind = "qemu") throws ApiError {
+        var data = new FormData ().add ("disk", disk).add ("size", size);
+        return put ("/nodes/%s/%s/%lld/resize".printf (node, kind, vmid), data);
+    }
+
+    /* Move a disk to another storage. 'delete_source' removes the original
+     * once the copy is done; without it the old one is left as unusedN. */
+    public JsonValue? move_disk (string node, int64 vmid, string disk, string storage,
+                                 bool delete_source = true, string? format = null,
+                                 string kind = "qemu") throws ApiError {
+        var data = new FormData ().add ("storage", storage);
+        if (delete_source) {
+            data.add_int ("delete", 1);
+        }
+        if (kind == "qemu") {
+            data.add ("disk", disk);
+            if (format != null && format != "") {
+                data.add ("format", format);
+            }
+            return post ("/nodes/%s/qemu/%lld/move_disk".printf (node, vmid), data);
+        }
+        data.add ("volume", disk);
+        return post ("/nodes/%s/lxc/%lld/move_volume".printf (node, vmid), data);
+    }
+
+    /* Reassign a disk to another guest on the same node. */
+    public JsonValue? reassign_disk (string node, int64 vmid, string disk, int64 target_vmid, string target_key,
+                                     string kind = "qemu") throws ApiError {
+        var data = new FormData ().add_int ("target-vmid", target_vmid);
+        if (kind == "qemu") {
+            data.add ("disk", disk).add ("target-disk", target_key);
+            return post ("/nodes/%s/qemu/%lld/move_disk".printf (node, vmid), data);
+        }
+        data.add ("volume", disk).add ("target-volume", target_key);
+        return post ("/nodes/%s/lxc/%lld/move_volume".printf (node, vmid), data);
+    }
+
+    /* Detach disks from a VM, and with force destroy their volumes too. */
+    public JsonValue? unlink_disks (string node, int64 vmid, string[] keys, bool destroy) throws ApiError {
+        var data = new FormData ().add ("idlist", string.joinv (",", keys));
+        if (destroy) {
+            data.add_int ("force", 1);
+        }
+        return put ("/nodes/%s/qemu/%lld/unlink".printf (node, vmid), data);
+    }
+
+    /* The host's USB and PCI devices, for passthrough. */
+    public JsonValue[] node_usb_devices (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/hardware/usb".printf (node)));
+    }
+
+    public JsonValue[] node_pci_devices (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/hardware/pci".printf (node)));
+    }
+
+    /* Cluster-wide resource mappings (PVE 8+), which let a passthrough
+     * device follow a guest across nodes. Empty from older servers. */
+    public JsonValue[] hardware_mappings (string type) {
+        try {
+            return rows_of (get ("/cluster/mapping/%s".printf (type)));
+        } catch (ApiError e) {
+            return new JsonValue[0];
+        }
+    }
+
+    /* Changes that wait for the next reboot. */
+    public JsonValue[] pending_changes (string node, int64 vmid, string kind = "qemu") throws ApiError {
+        return rows_of (get ("/nodes/%s/%s/%lld/pending".printf (node, kind, vmid)));
+    }
+
+    public JsonValue? regenerate_cloudinit (string node, int64 vmid) throws ApiError {
+        return put ("/nodes/%s/qemu/%lld/cloudinit".printf (node, vmid));
+    }
+
+    // -- migration -------------------------------------------------------
+
+    /* What stands in the way of migrating a VM: allowed_nodes,
+     * not_allowed_nodes, local_disks, local_resources. */
+    public JsonValue migrate_check (string node, int64 vmid, string? target = null) throws ApiError {
+        FormData? params = target != null ? new FormData ().add ("target", target) : null;
+        return object_or_empty (get ("/nodes/%s/qemu/%lld/migrate".printf (node, vmid), params));
+    }
+
+    /* Move a guest to another node. A running VM migrates live; a running
+     * container is restarted on the other side. */
+    public JsonValue? migrate_guest (string node, int64 vmid, string target, string kind = "qemu",
+                                     bool live = false, bool with_local_disks = false,
+                                     string? target_storage = null, int restart_timeout = -1) throws ApiError {
+        var data = new FormData ().add ("target", target);
+        if (kind == "qemu") {
+            if (live) {
+                data.add_int ("online", 1);
+            }
+            if (with_local_disks) {
+                data.add_int ("with-local-disks", 1);
+            }
+        } else if (live) {
+            data.add_int ("restart", 1);
+            if (restart_timeout > 0) {
+                data.add_int ("timeout", restart_timeout);
+            }
+        }
+        if (target_storage != null && target_storage != "") {
+            data.add ("targetstorage", target_storage);
+        }
+        return post ("/nodes/%s/%s/%lld/migrate".printf (node, kind, vmid), data);
+    }
+
+    // -- backup and restore ----------------------------------------------
+
+    /* Back one guest up now. 'mode' is snapshot, suspend or stop;
+     * 'compress' is zstd, lzo, gzip or 0. */
+    public JsonValue? backup_guest (string node, int64 vmid, string storage, string mode = "snapshot",
+                                    string compress = "zstd", string? notes = null,
+                                    bool protect = false, bool remove_old = false) throws ApiError {
+        var data = new FormData ()
+            .add_int ("vmid", vmid)
+            .add ("storage", storage)
+            .add ("mode", mode)
+            .add ("compress", compress);
+        if (notes != null && notes != "") {
+            data.add ("notes-template", notes);
+        }
+        if (protect) {
+            data.add_int ("protected", 1);
+        }
+        if (remove_old) {
+            data.add_int ("remove", 1);
+        }
+        return post ("/nodes/%s/vzdump".printf (node), data);
+    }
+
+    /* Restore a backup as 'vmid'. 'force' overwrites an existing guest of
+     * that id, which must be stopped; 'unique' gives a restored VM new MAC
+     * addresses so it can run next to the original. */
+    public JsonValue? restore_backup (string node, string kind, int64 vmid, string archive,
+                                      string? storage = null, bool force = false, bool unique = false,
+                                      bool start = false) throws ApiError {
+        var data = new FormData ().add_int ("vmid", vmid);
+        if (kind == "qemu") {
+            data.add ("archive", archive);
+        } else {
+            data.add ("ostemplate", archive);
+            data.add_int ("restore", 1);
+        }
+        if (storage != null && storage != "") {
+            data.add ("storage", storage);
+        }
+        if (force) {
+            data.add_int ("force", 1);
+        }
+        if (unique) {
+            data.add_int ("unique", 1);
+        }
+        if (start) {
+            data.add_int ("start", 1);
+        }
+        return post ("/nodes/%s/%s".printf (node, kind), data);
+    }
+
+    // -- storage: definitions ------------------------------------------
+
+    /* Every storage the datacenter defines, with its type-specific keys. */
+    public JsonValue[] storage_definitions () throws ApiError {
+        return rows_of (get ("/storage"));
+    }
+
+    public JsonValue storage_definition (string storage) throws ApiError {
+        return object_or_empty (get ("/storage/%s".printf (storage)));
+    }
+
+    public JsonValue? create_storage (FormData data) throws ApiError {
+        return post ("/storage", data);
+    }
+
+    public JsonValue? update_storage (string storage, FormData data) throws ApiError {
+        return put ("/storage/%s".printf (storage), data);
+    }
+
+    public JsonValue? delete_storage (string storage) throws ApiError {
+        return delete ("/storage/%s".printf (storage));
+    }
+
+    /* Every storage on a node with its usage, inactive and disabled ones
+     * included -- what the storage window lists. */
+    public JsonValue[] node_storage_status (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/storage".printf (node)));
+    }
+
+    /* Discover what a server offers: 'nfs' (exports), 'cifs' (shares),
+     * 'pbs' (datastores), 'lvm' (volume groups), 'lvmthin' (thin pools
+     * of a vg), 'zfs' (pools), 'iscsi' (targets). */
+    public JsonValue[] storage_scan (string node, string type, FormData? params = null) throws ApiError {
+        return rows_of (get ("/nodes/%s/scan/%s".printf (node, type), params));
+    }
+
+    // -- storage: a node's disks -----------------------------------------
+
+    public JsonValue[] node_disks (string node, bool partitions = false) throws ApiError {
+        FormData? params = partitions ? new FormData ().add_int ("include-partitions", 1) : null;
+        return rows_of (get ("/nodes/%s/disks/list".printf (node), params));
+    }
+
+    public JsonValue disk_smart (string node, string disk) throws ApiError {
+        return object_or_empty (get ("/nodes/%s/disks/smart".printf (node), new FormData ().add ("disk", disk)));
+    }
+
+    public JsonValue? init_gpt (string node, string disk) throws ApiError {
+        return post ("/nodes/%s/disks/initgpt".printf (node), new FormData ().add ("disk", disk));
+    }
+
+    public JsonValue? wipe_disk (string node, string disk) throws ApiError {
+        return put ("/nodes/%s/disks/wipedisk".printf (node), new FormData ().add ("disk", disk));
+    }
+
+    /* The pools, volume groups, thin pools and directory mounts a node has
+     * made on its disks. 'kind' is zfs, lvm, lvmthin or directory. */
+    public JsonValue[] node_disk_pools (string node, string kind) throws ApiError {
+        var value = get ("/nodes/%s/disks/%s".printf (node, kind));
+        if (value != null && value.is_object && value.has ("children")) {
+            // GET disks/lvm answers with a tree, volume groups as children.
+            return rows_of (value.get ("children"));
+        }
+        return rows_of (value);
+    }
+
+    public JsonValue? create_disk_pool (string node, string kind, FormData data) throws ApiError {
+        return post ("/nodes/%s/disks/%s".printf (node, kind), data);
+    }
+
+    /* Remove a pool. 'cleanup_config' also drops the storage definition
+     * that points at it; 'cleanup_disks' wipes the disks it was made of. */
+    public JsonValue? delete_disk_pool (string node, string kind, string name, bool cleanup_config,
+                                        bool cleanup_disks, string? volume_group = null) throws ApiError {
+        var params = new FormData ();
+        if (cleanup_config) {
+            params.add_int ("cleanup-config", 1);
+        }
+        if (cleanup_disks) {
+            params.add_int ("cleanup-disks", 1);
+        }
+        if (volume_group != null) {
+            params.add ("volume-group", volume_group);
+        }
+        var path = "/nodes/%s/disks/%s/%s".printf (node, kind, Uri.escape_string (name, null));
+        if (!params.is_empty ()) {
+            path += "?" + params.encode ();
+        }
+        return delete (path);
+    }
+
+    // -- firewall --------------------------------------------------------
+
+    /* A guest's firewall rules, in order. */
+    public JsonValue[] firewall_rules (string node, int64 vmid, string kind = "qemu") throws ApiError {
+        return rows_of (get ("/nodes/%s/%s/%lld/firewall/rules".printf (node, kind, vmid)));
+    }
+
+    public JsonValue firewall_options (string node, int64 vmid, string kind = "qemu") throws ApiError {
+        return object_or_empty (get ("/nodes/%s/%s/%lld/firewall/options".printf (node, kind, vmid)));
+    }
+
+    public JsonValue? set_firewall_options (string node, int64 vmid, FormData data, string kind = "qemu") throws ApiError {
+        return put ("/nodes/%s/%s/%lld/firewall/options".printf (node, kind, vmid), data);
+    }
+
+    public JsonValue? add_firewall_rule (string node, int64 vmid, FormData rule, string kind = "qemu") throws ApiError {
+        return post ("/nodes/%s/%s/%lld/firewall/rules".printf (node, kind, vmid), rule);
+    }
+
+    public JsonValue? update_firewall_rule (string node, int64 vmid, int64 pos, FormData rule,
+                                           string kind = "qemu") throws ApiError {
+        return put ("/nodes/%s/%s/%lld/firewall/rules/%lld".printf (node, kind, vmid, pos), rule);
+    }
+
+    public JsonValue? delete_firewall_rule (string node, int64 vmid, int64 pos, string kind = "qemu") throws ApiError {
+        return delete ("/nodes/%s/%s/%lld/firewall/rules/%lld".printf (node, kind, vmid, pos));
+    }
+
+    /* Security groups and IP sets defined for the datacenter, for rules. */
+    public string[] firewall_groups () {
+        string[] names = {};
+        try {
+            foreach (var row in rows_of (get ("/cluster/firewall/groups"))) {
+                names += row.get_str ("group");
+            }
+        } catch (ApiError e) {
+        }
+        return names;
+    }
+
     /* Sent raw, matching the REST calls: a ticket is only base64 and
      * punctuation, so it survives PVE's uri-unescaping either way. */
     public string auth_cookie_header () {

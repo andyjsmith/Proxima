@@ -164,6 +164,71 @@ public class HttpsClient : Object {
         }
     }
 
+    /* A file sent as the body, streamed between a prefix and a suffix --
+     * a multipart upload of an ISO is gigabytes, never held in memory.
+     * 'progress' is told the bytes sent so far; returning false from it
+     * cancels the upload. */
+    public delegate bool UploadProgress (int64 sent, int64 total);
+
+    public HttpResponse upload (string target, string[] headers, Bytes prefix, File file, Bytes suffix,
+                                UploadProgress? progress = null) throws ApiError {
+        int64 file_size;
+        try {
+            file_size = file.query_info (FileAttribute.STANDARD_SIZE, FileQueryInfoFlags.NONE).get_size ();
+        } catch (Error e) {
+            throw Fail.failed ("cannot read %s: %s".printf (file.get_parse_name (), e.message));
+        }
+        var total = (int64) prefix.get_size () + file_size + (int64) suffix.get_size ();
+        var tls = open ();
+        try {
+            var head = new StringBuilder ();
+            var crlf = "%c%c".printf (13, 10);
+            head.append_printf ("POST %s HTTP/1.1%s", target, crlf);
+            head.append_printf ("Host: %s%s", authority (), crlf);
+            head.append ("Connection: close" + crlf);
+            head.append ("Accept-Encoding: identity" + crlf);
+            foreach (unowned string line in headers) {
+                head.append (line);
+                head.append (crlf);
+            }
+            head.append_printf ("Content-Length: %lld%s%s", total, crlf, crlf);
+            var output = tls.output_stream;
+            output.write_all (head.str.data, null);
+            output.write_all (prefix.get_data (), null);
+            int64 sent = prefix.get_size ();
+            var input = file.read ();
+            var buffer = new uint8[1 << 20];
+            while (true) {
+                var read = input.read (buffer);
+                if (read <= 0) {
+                    break;
+                }
+                output.write_all (buffer[0:read], null);
+                sent += read;
+                if (progress != null && !progress (sent, total)) {
+                    input.close ();
+                    tls.close ();
+                    throw Fail.failed ("upload cancelled");
+                }
+            }
+            input.close ();
+            output.write_all (suffix.get_data (), null);
+            output.flush ();
+            if (progress != null) {
+                progress (total, total);
+            }
+            // The server writes the file out before it answers; a big one
+            // can take longer than the ordinary timeout to be acknowledged.
+            var response = read_response (new DataInputStream (tls.input_stream), "POST");
+            tls.close ();
+            return response;
+        } catch (ApiError e) {
+            throw e;
+        } catch (Error e) {
+            throw unreachable (e);
+        }
+    }
+
     /* Status line, headers, then the body by whichever framing the server
      * chose. Shared with the websocket handshake, which stops after the
      * headers. */

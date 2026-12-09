@@ -14,7 +14,7 @@ if openssl.found()
 endif
 
 foreach name : ['json', 'config', 'logs', 'secrets', 'models', 'client',
-                'des', 'rfb', 'vt', 'websocket', 'termproxy', 'notes', 'update', 'devices', 'bundle']
+                'des', 'rfb', 'vt', 'websocket', 'termproxy', 'notes', 'update', 'devices', 'bundle', 'guests']
   exe = executable(
     'test-' + name,
     files('test_' + name + '.vala', 'fake_stream.vala'),

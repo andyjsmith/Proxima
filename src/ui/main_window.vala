@@ -246,6 +246,12 @@ public class MainWindow : Gtk.Window {
                 open_node_shell (key);
             } else if (action == "refresh") {
                 refresh ();
+            } else if (action == "create_vm") {
+                create_guest (key, "qemu");
+            } else if (action == "create_ct") {
+                create_guest (key, "lxc");
+            } else if (action == "storage") {
+                open_storage (key);
             }
         });
         sidebar.filter_changed.connect (() => refresh ());
@@ -373,6 +379,9 @@ public class MainWindow : Gtk.Window {
         var file_item = new Gtk.MenuItem.with_mnemonic ("_File");
         file_item.submenu = file_menu;
         menu_item (file_menu, "Connect...", open_connect_dialog, "<Control>n");
+        menu_item (file_menu, "New Virtual Machine...", () => create_guest (null, "qemu"), "<Control><Shift>n");
+        menu_item (file_menu, "New Container...", () => create_guest (null, "lxc"));
+        file_menu.append (new Gtk.SeparatorMenuItem ());
         menu_item (file_menu, "Refresh Inventory", () => refresh (), "F5");
         menu_item (file_menu, "Preferences...", open_settings);
         file_menu.append (new Gtk.SeparatorMenuItem ());
@@ -409,6 +418,15 @@ public class MainWindow : Gtk.Window {
         snapshot_items.add ("revert", menu_item (vm_menu, "Revert to Latest Snapshot",
                                                  () => snapshot_action ("revert")));
         snapshot_items.add ("manage", menu_item (vm_menu, "Manage Snapshots...", () => snapshot_action ("manage")));
+        vm_menu.append (new Gtk.SeparatorMenuItem ());
+        menu_item (vm_menu, "Hardware...", () => on_context_guest ("hardware"));
+        menu_item (vm_menu, "Options...", () => on_context_guest ("options"));
+        menu_item (vm_menu, "Firewall...", () => on_context_guest ("firewall"));
+        menu_item (vm_menu, "Back Up Now...", () => on_context_guest ("backup"));
+        menu_item (vm_menu, "Backups...", () => on_context_guest ("backups"));
+        menu_item (vm_menu, "Migrate...", () => on_context_guest ("migrate"));
+        menu_item (vm_menu, "Clone...", () => on_context_guest ("clone"));
+        menu_item (vm_menu, "Convert to Template...", () => on_context_guest ("template"));
         vm_menu.append (new Gtk.SeparatorMenuItem ());
         usb_menu_item = new Gtk.MenuItem.with_label ("USB Devices");
         usb_menu = new Gtk.Menu ();
@@ -1397,6 +1415,378 @@ public class MainWindow : Gtk.Window {
         });
     }
 
+    // -- creating guests ---------------------------------------------------
+
+    /* The node a "new guest" action means: the one named, the selected
+     * node, the selected guest's node, or the first online node there is. */
+    private string? node_for_new (string? node_key) {
+        if (node_key != null) {
+            return node_key;
+        }
+        var selected = sidebar.selected_node_key ();
+        if (selected != null) {
+            return selected;
+        }
+        var guest = sidebar.selected_guest ();
+        if (guest != null) {
+            return "%s/%s".printf (guest.connection, guest.node);
+        }
+        foreach (var node in sidebar.nodes.get_values ()) {
+            if (node.online) {
+                return node.key;
+            }
+        }
+        return null;
+    }
+
+    public void create_guest (string? node_key, string kind) {
+        var key = node_for_new (node_key);
+        if (key == null) {
+            set_status ("connect to a server first");
+            return;
+        }
+        var api = api_for_key (key);
+        if (api == null) {
+            set_status ("that server is no longer connected");
+            return;
+        }
+        var node_name = key.split ("/", 2)[1];
+        FormData form;
+        string node;
+        string label;
+        if (kind == "qemu") {
+            var dialog = new CreateVmDialog (this, api, node_name);
+            var response = dialog.run ();
+            var spec = dialog.spec ();
+            node = dialog.node;
+            dialog.destroy ();
+            if (response != Gtk.ResponseType.OK) {
+                return;
+            }
+            form = spec.to_form ();
+            label = "Create VM %lld".printf (spec.vmid);
+        } else {
+            var dialog = new CreateCtDialog (this, api, node_name);
+            var response = dialog.run ();
+            var spec = dialog.spec ();
+            node = dialog.node;
+            dialog.destroy ();
+            if (response != Gtk.ResponseType.OK) {
+                return;
+            }
+            form = spec.to_form ();
+            label = "Create CT %lld".printf (spec.vmid);
+        }
+        set_status ("%s on %s...".printf (label, node));
+        JsonValue? reply = null;
+        Background.run ("create", () => { reply = api.create_guest (node, kind, form); }, (problem) => {
+            if (problem != null) {
+                set_status ("%s failed - %s".printf (label, problem));
+                error_dialog ("%s failed".printf (label), problem);
+                return;
+            }
+            set_status ("%s requested".printf (label));
+            task_feed.refresh ();
+            burst_poll (20);
+            watch_node_task (api, node, label, reply);
+        });
+    }
+
+    /* Follow a task that belongs to no guest yet (or no longer), report it
+     * if it fails, and refresh once it is done either way. */
+    public void watch_node_task (ProxmoxApi api, string node, string label, JsonValue? reply,
+                                 owned Background.Done? done = null) {
+        var upid = task_upid (reply);
+        if (upid == null) {
+            refresh ();
+            if (done != null) {
+                done (null);
+            }
+            return;
+        }
+        TaskOutcome? outcome = null;
+        Background.run ("task", () => { outcome = api.wait_for_task (node, upid, 3600); }, (problem) => {
+            if (closing) {
+                return;
+            }
+            refresh ();
+            task_feed.refresh ();
+            string? failure = problem;
+            if (failure == null && outcome != null && !outcome.ok) {
+                failure = outcome.message ();
+            }
+            if (failure != null) {
+                set_status ("%s failed - %s".printf (label, failure));
+                error_dialog ("%s failed".printf (label), failure);
+            } else {
+                set_status ("%s done".printf (label));
+            }
+            if (done != null) {
+                done (failure);
+            }
+        });
+    }
+
+    // -- storage, hardware, backups, migration ---------------------------------
+
+    private HashTable<string, StorageWindow> storage_windows = new HashTable<string, StorageWindow> (str_hash, str_equal);
+
+    public void open_storage (string node_key) {
+        var existing = storage_windows.lookup (node_key);
+        if (existing != null) {
+            existing.present ();
+            return;
+        }
+        var api = api_for_key (node_key);
+        if (api == null) {
+            set_status ("that server is no longer connected");
+            return;
+        }
+        var window = new StorageWindow (this, api, node_key.split ("/", 2)[1]);
+        storage_windows.insert (node_key, window);
+        window.destroy.connect (() => storage_windows.remove (node_key));
+        window.present ();
+    }
+
+    private Guest? guest_and_api (string key, out ProxmoxApi? api) {
+        api = null;
+        var guest = sidebar.guests.lookup (key);
+        if (guest == null) {
+            return null;
+        }
+        api = api_for_key (key);
+        if (api == null) {
+            set_status ("that server is no longer connected");
+            return null;
+        }
+        return guest;
+    }
+
+    /* Options are read fresh: the save carries the config's digest. */
+    public void open_options (string key) {
+        ProxmoxApi? api;
+        var guest = guest_and_api (key, out api);
+        if (guest == null) {
+            return;
+        }
+        JsonValue? fresh = null;
+        Background.run ("options", () => { fresh = api.guest_config (guest.node, guest.vmid, guest.kind); },
+                        (problem) => {
+            if (problem != null) {
+                set_status ("%s: %s".printf (guest.label, problem));
+                return;
+            }
+            var dialog = new GuestOptionsDialog (this, api, guest, fresh);
+            FormData? changes = null;
+            string[] deleted = {};
+            while (dialog.run () == Gtk.ResponseType.OK) {
+                var trouble = dialog.problem ();
+                if (trouble != null) {
+                    error_dialog ("Cannot save", trouble);
+                    continue;
+                }
+                changes = dialog.changes (out deleted);
+                break;
+            }
+            dialog.destroy ();
+            if (changes == null || (changes.is_empty () && deleted.length == 0)) {
+                return;
+            }
+            var digest = fresh.get_str ("digest");
+            var form = changes;
+            var gone = deleted;
+            Background.run ("options-save", () => {
+                api.set_guest_config (guest.node, guest.vmid, form, gone, guest.kind, digest);
+            }, (failure) => {
+                if (failure != null) {
+                    error_dialog ("Could not save %s".printf (guest.label), failure);
+                    return;
+                }
+                set_status ("%s: options saved".printf (guest.label));
+                refresh ();
+            });
+        });
+    }
+
+    public void open_firewall (string key) {
+        ProxmoxApi? api;
+        var guest = guest_and_api (key, out api);
+        if (guest == null) {
+            return;
+        }
+        var dialog = new FirewallDialog (this, api, guest);
+        dialog.run ();
+        dialog.destroy ();
+    }
+
+    public void open_hardware (string key) {
+        ProxmoxApi? api;
+        var guest = guest_and_api (key, out api);
+        if (guest == null) {
+            return;
+        }
+        var dialog = new HardwareDialog (this, api, guest);
+        dialog.run ();
+        dialog.destroy ();
+        refresh ();
+    }
+
+    public void backup_guest (string key, owned MenuCallback? done = null) {
+        ProxmoxApi? api;
+        var guest = guest_and_api (key, out api);
+        if (guest == null) {
+            return;
+        }
+        var dialog = new BackupDialog (this, api, guest);
+        var response = dialog.run ();
+        var storage = dialog.storage_id;
+        var mode = dialog.mode;
+        var compress = dialog.compress;
+        var notes = dialog.notes;
+        var protect = dialog.protect;
+        var prune = dialog.prune;
+        dialog.destroy ();
+        if (response != Gtk.ResponseType.OK || storage == "") {
+            return;
+        }
+        var label = "Back up %s".printf (guest.label);
+        set_status ("%s to %s...".printf (label, storage));
+        JsonValue? reply = null;
+        Background.run ("vzdump", () => {
+            reply = api.backup_guest (guest.node, guest.vmid, storage, mode, compress, notes, protect, prune);
+        }, (problem) => {
+            if (problem != null) {
+                set_status ("%s failed - %s".printf (label, problem));
+                error_dialog ("%s failed".printf (label), problem);
+                return;
+            }
+            task_feed.refresh ();
+            watch_node_task (api, guest.node, label, reply, (failure) => {
+                if (done != null) {
+                    done ();
+                }
+            });
+        });
+    }
+
+    public void show_backups (string key) {
+        ProxmoxApi? api;
+        var guest = guest_and_api (key, out api);
+        if (guest == null) {
+            return;
+        }
+        var dialog = new GuestBackupsDialog (this, api, guest);
+        dialog.run ();
+        dialog.destroy ();
+    }
+
+    /* Restore 'volid' (seen on 'node'), as 'original' or a new guest. */
+    public void restore_backup (ProxmoxApi api, string node, string volid, int64 original,
+                                owned MenuCallback? done = null) {
+        // Only guests on the same server can be overwritten.
+        var same = new HashTable<string, Guest> (str_hash, str_equal);
+        sidebar.guests.foreach ((key, guest) => {
+            if (api_for_key (key) == api) {
+                same.insert (key, guest);
+            }
+        });
+        var dialog = new RestoreDialog (this, api, node, volid, original, same);
+        var response = dialog.run ();
+        var vmid = dialog.vmid;
+        var overwrite = dialog.overwrite;
+        var storage = dialog.storage_id;
+        var unique = dialog.unique;
+        var start = dialog.start;
+        var kind = dialog.backup_kind;
+        dialog.destroy ();
+        if (response != Gtk.ResponseType.OK) {
+            return;
+        }
+        if (overwrite && !Dialogs.confirm (this, "Restore", "Overwrite %lld with the backup?\n\n".printf (vmid)
+                                           + "Its current disks and configuration are destroyed.")) {
+            return;
+        }
+        var label = "Restore %lld".printf (vmid);
+        set_status ("%s...".printf (label));
+        JsonValue? reply = null;
+        Background.run ("restore", () => {
+            reply = api.restore_backup (node, kind, vmid, volid, storage, overwrite, unique, start);
+        }, (problem) => {
+            if (problem != null) {
+                set_status ("%s failed - %s".printf (label, problem));
+                error_dialog ("%s failed".printf (label), problem);
+                return;
+            }
+            task_feed.refresh ();
+            burst_poll (20);
+            watch_node_task (api, node, label, reply, (failure) => {
+                if (done != null) {
+                    done ();
+                }
+            });
+        });
+    }
+
+    public void migrate (string key) {
+        ProxmoxApi? api;
+        var guest = guest_and_api (key, out api);
+        if (guest == null) {
+            return;
+        }
+        var dialog = new MigrateDialog (this, api, guest);
+        var response = dialog.run ();
+        var target = dialog.target;
+        var live = dialog.live;
+        var storage = dialog.target_storage;
+        var local_disks = dialog.with_local_disks;
+        dialog.destroy ();
+        if (response != Gtk.ResponseType.OK || target == "") {
+            return;
+        }
+        var label = "Migrate %s to %s".printf (guest.label, target);
+        set_status ("%s...".printf (label));
+        JsonValue? reply = null;
+        Background.run ("migrate", () => {
+            reply = api.migrate_guest (guest.node, guest.vmid, target, guest.kind, live, local_disks, storage);
+        }, (problem) => {
+            if (problem != null) {
+                set_status ("%s failed - %s".printf (label, problem));
+                error_dialog ("%s failed".printf (label), problem);
+                return;
+            }
+            task_feed.refresh ();
+            burst_poll (30);
+            watch_node_task (api, guest.node, label, reply);
+        });
+    }
+
+    public void convert_to_template (string key) {
+        ProxmoxApi? api;
+        var guest = guest_and_api (key, out api);
+        if (guest == null) {
+            return;
+        }
+        if (guest.running) {
+            error_dialog ("Convert to template", "%s is running. Shut it down first.".printf (guest.label));
+            return;
+        }
+        if (!Dialogs.confirm (this, "Convert to Template",
+                              "Turn %s into a template?\n\nA template cannot be started or changed back; it ".printf (guest.label)
+                              + "is only cloned. Linked clones share its disks.")) {
+            return;
+        }
+        var label = "Convert %s to template".printf (guest.label);
+        JsonValue? reply = null;
+        Background.run ("template", () => { reply = api.convert_to_template (guest.node, guest.vmid, guest.kind); },
+                        (problem) => {
+            if (problem != null) {
+                error_dialog ("%s failed".printf (label), problem);
+                return;
+            }
+            watch_node_task (api, guest.node, label, reply);
+        });
+    }
+
     /* The protection flag is confirmed against the server, not a cache. */
     public void delete_guest (string key) {
         var guest = sidebar.guests.lookup (key);
@@ -1775,6 +2165,19 @@ public class MainWindow : Gtk.Window {
         context_changed ();
     }
 
+    private void on_context_guest (string action_name) {
+        var guest = context_guest ();
+        if (guest == null) {
+            set_status ("select a guest first");
+            return;
+        }
+        if (action_name == "clone") {
+            clone_guest (guest.key);
+        } else {
+            on_guest_action (guest.key, action_name);
+        }
+    }
+
     private void on_guest_action (string key, string action_name) {
         switch (action_name) {
         case "console":
@@ -1788,6 +2191,27 @@ public class MainWindow : Gtk.Window {
             break;
         case "snapshot-manage":
             snapshot_action ("manage", key);
+            break;
+        case "hardware":
+            open_hardware (key);
+            break;
+        case "options":
+            open_options (key);
+            break;
+        case "firewall":
+            open_firewall (key);
+            break;
+        case "backup":
+            backup_guest (key);
+            break;
+        case "backups":
+            show_backups (key);
+            break;
+        case "migrate":
+            migrate (key);
+            break;
+        case "template":
+            convert_to_template (key);
             break;
         default:
             run_action (key, action_name);

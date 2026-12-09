@@ -1247,6 +1247,15 @@ public class Sidebar : Gtk.Box {
                                     : "The node is not answering.";
         shell.activate.connect (() => node_action (key, "shell"));
         next.append (new Gtk.SeparatorMenuItem ());
+        string[] actions = { "create_vm", "create_ct", "storage" };
+        string[] labels = { "Create Virtual Machine...", "Create Container...", "Storage..." };
+        for (int i = 0; i < actions.length; i++) {
+            var action = actions[i];
+            var entry = item (next, labels[i]);
+            entry.sensitive = online;
+            entry.activate.connect (() => node_action (key, action));
+        }
+        next.append (new Gtk.SeparatorMenuItem ());
         item (next, "Refresh").activate.connect (() => node_action (key, "refresh"));
         popup (next, event);
     }
@@ -1289,6 +1298,23 @@ public class Sidebar : Gtk.Box {
 
     private void append_common_items (Gtk.Menu into, Guest guest) {
         var key = guest.key;
+        var host = nodes.lookup ("%s/%s".printf (guest.connection, guest.node));
+        var online = host == null || host.online;
+        string[,] manage = {
+            { "hardware", "Hardware..." }, { "options", "Options..." }, { "firewall", "Firewall..." },
+            { "backup", "Back Up Now..." }, { "backups", "Backups..." },
+            { "migrate", "Migrate..." }, { "template", "Convert to Template..." },
+        };
+        for (int i = 0; i < manage.length[0]; i++) {
+            var action = manage[i, 0];
+            if (action == "template" && guest.template) {
+                continue;
+            }
+            var entry = item (into, manage[i, 1]);
+            entry.sensitive = online && (action != "template" || !guest.running);
+            entry.activate.connect (() => guest_action (key, action));
+        }
+        into.append (new Gtk.SeparatorMenuItem ());
         item (into, "Rename...").activate.connect (() => start_rename (key));
         if (folder_view) {
             // Existing folders are a drag away; a new one has no other way in.
