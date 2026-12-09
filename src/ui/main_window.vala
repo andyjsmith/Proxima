@@ -252,8 +252,11 @@ public class MainWindow : Gtk.Window {
                 create_guest (key, "lxc");
             } else if (action == "storage") {
                 open_storage (key);
+            } else if (action == "manage") {
+                open_node_manager (key);
             }
         });
+        sidebar.datacenter_requested.connect (open_datacenter);
         sidebar.filter_changed.connect (() => refresh ());
         sidebar.bulk_action.connect (on_bulk_action);
         sidebar.view_changed.connect (on_view_changed);
@@ -381,6 +384,7 @@ public class MainWindow : Gtk.Window {
         menu_item (file_menu, "Connect...", open_connect_dialog, "<Control>n");
         menu_item (file_menu, "New Virtual Machine...", () => create_guest (null, "qemu"), "<Control><Shift>n");
         menu_item (file_menu, "New Container...", () => create_guest (null, "lxc"));
+        menu_item (file_menu, "Datacenter...", open_datacenter_selected);
         file_menu.append (new Gtk.SeparatorMenuItem ());
         menu_item (file_menu, "Refresh Inventory", () => refresh (), "F5");
         menu_item (file_menu, "Preferences...", open_settings);
@@ -1530,6 +1534,72 @@ public class MainWindow : Gtk.Window {
     // -- storage, hardware, backups, migration ---------------------------------
 
     private HashTable<string, StorageWindow> storage_windows = new HashTable<string, StorageWindow> (str_hash, str_equal);
+
+    private HashTable<string, Gtk.Window> management_windows = new HashTable<string, Gtk.Window> (str_hash, str_equal);
+
+    /* One window per node (or per datacenter), brought forward if open. */
+    private bool present_existing (string id) {
+        var existing = management_windows.lookup (id);
+        if (existing != null) {
+            existing.present ();
+            return true;
+        }
+        return false;
+    }
+
+    private void track_window (string id, Gtk.Window window) {
+        management_windows.insert (id, window);
+        window.destroy.connect (() => management_windows.remove (id));
+        window.present ();
+    }
+
+    public void open_node_manager (string node_key) {
+        var id = "node:" + node_key;
+        if (present_existing (id)) {
+            return;
+        }
+        var api = api_for_key (node_key);
+        if (api == null) {
+            set_status ("that server is no longer connected");
+            return;
+        }
+        track_window (id, new NodeWindow (this, api, node_key));
+    }
+
+    public void open_datacenter (string connection_id) {
+        var id = "dc:" + connection_id;
+        if (present_existing (id)) {
+            return;
+        }
+        var api = api_for_key (connection_id);
+        if (api == null) {
+            set_status ("that server is no longer connected");
+            return;
+        }
+        track_window (id, new DatacenterWindow (this, api, connection_id));
+    }
+
+    /* The datacenter of whatever is selected, or the only connection. */
+    private void open_datacenter_selected () {
+        string? key = sidebar.selected_node_key ();
+        if (key == null) {
+            var guest = sidebar.selected_guest ();
+            if (guest != null) {
+                key = guest.connection;
+            }
+        }
+        if (key == null) {
+            foreach (var node in sidebar.nodes.get_values ()) {
+                key = node.connection;
+                break;
+            }
+        }
+        if (key == null) {
+            set_status ("connect to a server first");
+            return;
+        }
+        open_datacenter (key.split ("/", 2)[0]);
+    }
 
     public void open_storage (string node_key) {
         var existing = storage_windows.lookup (node_key);

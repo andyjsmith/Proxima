@@ -165,6 +165,19 @@ void test_validation () {
     assert (backup_kind ("pbs:backup/ct/200/2026-12-08T10:00:00Z") == "lxc");
 }
 
+void test_storage_types () {
+    assert (StorageTypes.label ("cifs") == "SMB/CIFS");
+    assert (StorageTypes.label ("mystery") == "mystery");
+    assert ("backup" in StorageTypes.content_for ("nfs"));
+    assert (StorageTypes.content_for ("pbs").length == 1);
+    assert (!("iso" in StorageTypes.content_for ("zfspool")));
+    assert ("rootdir" in StorageTypes.content_for ("lvmthin"));
+    // Only the fields set are written, in Proxmox's order.
+    assert (StorageTypes.prune_value ({ 3, 0, 7, 4, 0, 0 }) == "keep-last=3,keep-daily=7,keep-weekly=4");
+    assert (StorageTypes.prune_value ({ 0, 0, 0, 0, 0, 0 }) == "");
+    assert (StorageTypes.prune_value ({}) == "");
+}
+
 int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/guests/sizes", test_sizes_read_and_write_as_proxmox_does);
@@ -175,5 +188,6 @@ int main (string[] args) {
     Test.add_func ("/guests/vm-form", test_vm_form_matches_what_the_web_ui_sends);
     Test.add_func ("/guests/ct-form", test_ct_form);
     Test.add_func ("/guests/validation", test_validation);
+    Test.add_func ("/guests/storage-types", test_storage_types);
     return Test.run ();
 }

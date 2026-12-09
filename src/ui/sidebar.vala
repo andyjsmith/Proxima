@@ -81,6 +81,7 @@ public class Sidebar : Gtk.Box {
     public signal void connect_requested ();
     public signal void disconnect_requested (string connection_id);
     public signal void reconnect_requested (string connection_id);
+    public signal void datacenter_requested (string connection_id);
     public signal void guest_moved (string key, string path);
     public signal void new_subfolder (string key);
     public signal void guest_renamed (string key, string name);
@@ -1229,6 +1230,11 @@ public class Sidebar : Gtk.Box {
         if (connection != null && connection.state == ConnectionState.FAILED) {
             item (next, "Reconnect").activate.connect (() => reconnect_requested (connection_id));
         }
+        var datacenter = item (next, "Datacenter...");
+        datacenter.sensitive = connection == null || connection.state != ConnectionState.FAILED;
+        datacenter.tooltip_text = "Backup jobs, pools, high availability, storage and cluster options";
+        datacenter.activate.connect (() => datacenter_requested (connection_id));
+        next.append (new Gtk.SeparatorMenuItem ());
         item (next, "Disconnect").activate.connect (() => disconnect_requested (connection_id));
         next.append (new Gtk.SeparatorMenuItem ());
         item (next, "Connect...").activate.connect (() => connect_requested ());
@@ -1247,8 +1253,8 @@ public class Sidebar : Gtk.Box {
                                     : "The node is not answering.";
         shell.activate.connect (() => node_action (key, "shell"));
         next.append (new Gtk.SeparatorMenuItem ());
-        string[] actions = { "create_vm", "create_ct", "storage" };
-        string[] labels = { "Create Virtual Machine...", "Create Container...", "Storage..." };
+        string[] actions = { "create_vm", "create_ct", "storage", "manage" };
+        string[] labels = { "Create Virtual Machine...", "Create Container...", "Storage...", "Manage Node..." };
         for (int i = 0; i < actions.length; i++) {
             var action = actions[i];
             var entry = item (next, labels[i]);

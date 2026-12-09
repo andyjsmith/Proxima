@@ -197,6 +197,8 @@ ui_sources = files(
   'src/ui/hardware.vala',
   'src/ui/guest_options.vala',
   'src/ui/firewall.vala',
+  'src/ui/node_window.vala',
+  'src/ui/datacenter_window.vala',
   'src/ui/settings_dialog.vala',
   'src/ui/update_dialog.vala',
   'src/ui/console_tab.vala',

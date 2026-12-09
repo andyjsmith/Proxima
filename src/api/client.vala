@@ -1293,6 +1293,247 @@ public class ProxmoxApi : Object {
         return delete (path);
     }
 
+    // -- node management -------------------------------------------------
+
+    public JsonValue[] node_services (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/services".printf (node)));
+    }
+
+    /* 'action' is start, stop, restart or reload. */
+    public JsonValue? service_action (string node, string service, string action) throws ApiError {
+        return post ("/nodes/%s/services/%s/%s".printf (node, quote_path (service), action));
+    }
+
+    public JsonValue[] node_network (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/network".printf (node)));
+    }
+
+    public JsonValue? create_interface (string node, FormData data) throws ApiError {
+        return post ("/nodes/%s/network".printf (node), data);
+    }
+
+    public JsonValue? update_interface (string node, string iface, FormData data) throws ApiError {
+        return put ("/nodes/%s/network/%s".printf (node, quote_path (iface)), data);
+    }
+
+    public JsonValue? delete_interface (string node, string iface) throws ApiError {
+        return delete ("/nodes/%s/network/%s".printf (node, quote_path (iface)));
+    }
+
+    /* Make the staged /etc/network/interfaces.new live (a task). */
+    public JsonValue? apply_network (string node) throws ApiError {
+        return put ("/nodes/%s/network".printf (node));
+    }
+
+    public JsonValue? revert_network (string node) throws ApiError {
+        return delete ("/nodes/%s/network".printf (node));
+    }
+
+    /* Packages with an update waiting, from the last refresh. */
+    public JsonValue[] apt_updates (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/apt/update".printf (node)));
+    }
+
+    /* apt-get update, as a task. */
+    public JsonValue? apt_refresh (string node) throws ApiError {
+        return post ("/nodes/%s/apt/update".printf (node));
+    }
+
+    public JsonValue[] apt_versions (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/apt/versions".printf (node)));
+    }
+
+    public JsonValue apt_repositories (string node) throws ApiError {
+        return object_or_empty (get ("/nodes/%s/apt/repositories".printf (node)));
+    }
+
+    /* Switch one repository entry on or off, by file and index. */
+    public JsonValue? set_repository (string node, string path, int64 index, bool enabled,
+                                      string? digest) throws ApiError {
+        var data = new FormData ().add ("path", path).add_int ("index", index).add_int ("enabled", enabled ? 1 : 0);
+        if (digest != null && digest != "") {
+            data.add ("digest", digest);
+        }
+        return post ("/nodes/%s/apt/repositories".printf (node), data);
+    }
+
+    /* Add one of Proxmox's standard repositories by handle, such as
+     * "no-subscription" or "ceph-squid-no-subscription". */
+    public JsonValue? add_standard_repository (string node, string handle) throws ApiError {
+        return put ("/nodes/%s/apt/repositories".printf (node), new FormData ().add ("handle", handle));
+    }
+
+    /* The last lines of the system journal, oldest first. */
+    public string[] journal (string node, int lines = 500) throws ApiError {
+        var reply = get ("/nodes/%s/journal".printf (node), new FormData ().add_int ("lastentries", lines));
+        return reply != null ? reply.string_items () : new string[0];
+    }
+
+    public JsonValue node_dns (string node) throws ApiError {
+        return object_or_empty (get ("/nodes/%s/dns".printf (node)));
+    }
+
+    public JsonValue? set_node_dns (string node, string search, string[] servers) throws ApiError {
+        var data = new FormData ().add ("search", search);
+        string[] cleared = {};
+        for (int i = 0; i < 3; i++) {
+            if (i < servers.length && servers[i] != "") {
+                data.add ("dns%d".printf (i + 1), servers[i]);
+            } else {
+                cleared += "dns%d".printf (i + 1);
+            }
+        }
+        if (cleared.length > 0) {
+            data.add ("delete", string.joinv (",", cleared));
+        }
+        return put ("/nodes/%s/dns".printf (node), data);
+    }
+
+    public JsonValue node_time (string node) throws ApiError {
+        return object_or_empty (get ("/nodes/%s/time".printf (node)));
+    }
+
+    public JsonValue? set_node_timezone (string node, string zone) throws ApiError {
+        return put ("/nodes/%s/time".printf (node), new FormData ().add ("timezone", zone));
+    }
+
+    public JsonValue node_hosts (string node) throws ApiError {
+        return object_or_empty (get ("/nodes/%s/hosts".printf (node)));
+    }
+
+    public JsonValue? set_node_hosts (string node, string text, string? digest) throws ApiError {
+        var data = new FormData ().add ("data", text);
+        if (digest != null && digest != "") {
+            data.add ("digest", digest);
+        }
+        return post ("/nodes/%s/hosts".printf (node), data);
+    }
+
+    /* Reboot or shut down the node itself. */
+    public JsonValue? node_power (string node, string command) throws ApiError {
+        return post ("/nodes/%s/status".printf (node), new FormData ().add ("command", command));
+    }
+
+    /* Start or stop every guest marked to start at boot (startall), or all
+     * of them (stopall), in their start-up order. */
+    public JsonValue? node_bulk (string node, string action, bool force = false) throws ApiError {
+        var data = new FormData ();
+        if (force && action == "startall") {
+            data.add_int ("force", 1);
+        }
+        return post ("/nodes/%s/%s".printf (node, action), data);
+    }
+
+    public JsonValue[] node_certificates (string node) throws ApiError {
+        return rows_of (get ("/nodes/%s/certificates/info".printf (node)));
+    }
+
+    // -- datacenter ------------------------------------------------------
+
+    public JsonValue[] backup_jobs () throws ApiError {
+        return rows_of (get ("/cluster/backup"));
+    }
+
+    public JsonValue? create_backup_job (FormData data) throws ApiError {
+        return post ("/cluster/backup", data);
+    }
+
+    public JsonValue? update_backup_job (string id, FormData data) throws ApiError {
+        return put ("/cluster/backup/%s".printf (quote_path (id)), data);
+    }
+
+    public JsonValue? delete_backup_job (string id) throws ApiError {
+        return delete ("/cluster/backup/%s".printf (quote_path (id)));
+    }
+
+    /* Guests no backup job covers. */
+    public JsonValue[] not_backed_up () throws ApiError {
+        return rows_of (get ("/cluster/backup-info/not-backed-up"));
+    }
+
+    public JsonValue[] pool_list () throws ApiError {
+        return rows_of (get ("/pools"));
+    }
+
+    public JsonValue pool_members (string pool) throws ApiError {
+        return object_or_empty (get ("/pools/%s".printf (quote_path (pool))));
+    }
+
+    public JsonValue? create_pool (string pool, string comment) throws ApiError {
+        var data = new FormData ().add ("poolid", pool);
+        if (comment != "") {
+            data.add ("comment", comment);
+        }
+        return post ("/pools", data);
+    }
+
+    /* Add guests or storages to a pool, or take them out ('remove'). */
+    public JsonValue? update_pool (string pool, string? comment, string[] vms, string[] storages,
+                                   bool remove = false) throws ApiError {
+        var data = new FormData ();
+        if (comment != null) {
+            data.add ("comment", comment);
+        }
+        if (vms.length > 0) {
+            data.add ("vms", string.joinv (",", vms));
+        }
+        if (storages.length > 0) {
+            data.add ("storage", string.joinv (",", storages));
+        }
+        if (remove) {
+            data.add_int ("delete", 1);
+        }
+        return put ("/pools/%s".printf (quote_path (pool)), data);
+    }
+
+    public JsonValue? delete_pool (string pool) throws ApiError {
+        return delete ("/pools/%s".printf (quote_path (pool)));
+    }
+
+    public JsonValue[] ha_resources () throws ApiError {
+        return rows_of (get ("/cluster/ha/resources"));
+    }
+
+    public JsonValue[] ha_status () throws ApiError {
+        return rows_of (get ("/cluster/ha/status/current"));
+    }
+
+    /* Put a guest ("vm:100", "ct:101") under HA, in state started,
+     * stopped, ignored or disabled. */
+    public JsonValue? add_ha_resource (string sid, string state, int max_restart, int max_relocate,
+                                       string comment) throws ApiError {
+        var data = new FormData ().add ("sid", sid).add ("state", state)
+            .add_int ("max_restart", max_restart).add_int ("max_relocate", max_relocate);
+        if (comment != "") {
+            data.add ("comment", comment);
+        }
+        return post ("/cluster/ha/resources", data);
+    }
+
+    public JsonValue? update_ha_resource (string sid, FormData data) throws ApiError {
+        return put ("/cluster/ha/resources/%s".printf (quote_path (sid)), data);
+    }
+
+    public JsonValue? delete_ha_resource (string sid) throws ApiError {
+        return delete ("/cluster/ha/resources/%s".printf (quote_path (sid)));
+    }
+
+    public JsonValue cluster_options () throws ApiError {
+        return object_or_empty (get ("/cluster/options"));
+    }
+
+    public JsonValue? set_cluster_options (FormData data) throws ApiError {
+        return put ("/cluster/options", data);
+    }
+
+    public JsonValue[] replication_jobs () throws ApiError {
+        return rows_of (get ("/cluster/replication"));
+    }
+
+    public JsonValue[] cluster_log (int max = 200) throws ApiError {
+        return rows_of (get ("/cluster/log", new FormData ().add_int ("max", max)));
+    }
+
     // -- firewall --------------------------------------------------------
 
     /* A guest's firewall rules, in order. */

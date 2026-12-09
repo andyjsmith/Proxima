@@ -687,3 +687,66 @@ public string backup_kind (string volid) {
 }
 
 }
+
+/* Storage types and what each can hold, for storage definitions. */
+namespace Proxima.StorageTypes {
+    public const string[,] KINDS = {
+        { "dir", "Directory" },
+        { "nfs", "NFS" },
+        { "cifs", "SMB/CIFS" },
+        { "pbs", "Proxmox Backup Server" },
+        { "lvm", "LVM" },
+        { "lvmthin", "LVM-Thin" },
+        { "zfspool", "ZFS" },
+        { "btrfs", "BTRFS" },
+        { "iscsi", "iSCSI" },
+    };
+
+    public const string[,] CONTENT = {
+        { "images", "Disk image" },
+        { "rootdir", "Container" },
+        { "iso", "ISO image" },
+        { "vztmpl", "Container template" },
+        { "backup", "VZDump backup file" },
+        { "snippets", "Snippets" },
+        { "import", "Import" },
+    };
+
+    public string label (string kind) {
+        for (int i = 0; i < KINDS.length[0]; i++) {
+            if (KINDS[i, 0] == kind) {
+                return KINDS[i, 1];
+            }
+        }
+        return kind;
+    }
+
+    /* What a type can hold. */
+    public string[] content_for (string kind) {
+        switch (kind) {
+        case "dir":
+        case "nfs":
+        case "cifs":
+        case "btrfs":
+            return { "images", "rootdir", "iso", "vztmpl", "backup", "snippets", "import" };
+        case "pbs":
+            return { "backup" };
+        case "iscsi":
+            return { "images" };
+        default:
+            return { "images", "rootdir" };
+        }
+    }
+
+    /* "keep-last=3,keep-daily=7" from the spins' values; "" keeps all. */
+    public string prune_value (int64[] values) {
+        string[] names = { "keep-last", "keep-hourly", "keep-daily", "keep-weekly", "keep-monthly", "keep-yearly" };
+        string[] parts = {};
+        for (int i = 0; i < names.length && i < values.length; i++) {
+            if (values[i] > 0) {
+                parts += "%s=%lld".printf (names[i], values[i]);
+            }
+        }
+        return string.joinv (",", parts);
+    }
+}
