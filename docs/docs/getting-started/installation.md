@@ -45,7 +45,7 @@ Settings > Privacy & Security** then offers an **Open Anyway** button for it.
 
 :::info[Intel Macs]
 
-While Intel x86 builds aren't published for macOS, Proxima does run on Intel Macs. You will need to follow the developer documentation or clone the repo, install all dependencies, and run the Python application directly.
+While Intel x86 builds aren't published for macOS, Proxima does run on Intel Macs. You will need to follow the developer documentation or clone the repo, install the dependencies with Homebrew, and build it with `packaging/bundle-macos.sh`.
 
 :::
 

@@ -12,9 +12,7 @@ The main components, and the terms they are under:
 | GTK 3, GLib, GdkPixbuf, Pango, ATK | LGPL-2.1-or-later |
 | spice-gtk | LGPL-2.1-or-later |
 | GStreamer core and plugins | LGPL-2.1-or-later |
-| PyGObject | LGPL-2.1-or-later |
 | cairo | LGPL-2.1-or-later or MPL-1.1 |
-| Python | PSF-2.0 |
 | openh264 | BSD-2-Clause |
 | libvpx | BSD-3-Clause |
 | libjpeg-turbo | BSD-like |

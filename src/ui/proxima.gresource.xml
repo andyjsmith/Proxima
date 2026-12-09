@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/org/proxima/Client">
+    <file alias="proxima.png">../../packaging/proxima.png</file>
+  </gresource>
+</gresources>

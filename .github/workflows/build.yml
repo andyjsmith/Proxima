@@ -20,11 +20,11 @@ concurrency:
 permissions:
   contents: read
 
-# All three platforms are built by PyInstaller, from packaging/proxima.spec.
-# The reasons are in that file's header and in DEVELOPMENT.md; the short
-# version is that PyInstaller ships runtime hooks for the whole GNOME stack,
-# follows the shared libraries the GStreamer plugins pull in, and needs no
-# compiler on any of the three.
+# All three platforms: meson compiles the Vala sources,
+# and packaging/bundle-<platform>.sh gathers the executable, the libraries it
+# reaches and the GTK and GStreamer data those libraries need into one folder.
+# src/core/bundle.vala points the libraries at that data when it starts.
+# The smoke test is the app's own --diagnose, the same checks for all three.
 jobs:
   linux:
     name: Linux
@@ -39,62 +39,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install the GTK stack
+      - name: Install the toolchain and the GTK stack
         run: |
           sudo apt-get update
-          # PyGObject and spice-gtk come from apt: PyInstaller freezes the
-          # interpreter that can already import them. GStreamer is what
-          # decodes SPICE video. librsvg2-common is the gdk-pixbuf SVG loader,
-          # which is what draws Adwaita's symbolic icons -- without it
-          # installed the bundle gets a loader directory with no way to read
-          # an SVG, and the toolbar comes up blank.
-          #
-          # python3-dev is not for a compiler -- nothing is compiled here. It
-          # is what brings libpython3.x.so, which PyInstaller has to put in
-          # the bundle; the interpreter on its own links it statically and
-          # ships no copy to carry. GIRepository-2.0.typelib, which
-          # PyInstaller's gi hooks import to find every other namespace's
-          # typelib, comes with python3-gi's own dependencies on this
-          # release -- it is inside gir1.2-glib-2.0 rather than a package of
-          # its own until 24.04.
-          sudo apt-get install -y --no-install-recommends \
-            binutils \
-            python3-dev \
-            python3-gi \
-            python3-gi-cairo \
-            python3-pip \
-            gir1.2-gtk-3.0 \
-            gir1.2-spiceclientgtk-3.0 \
-            gir1.2-gstreamer-1.0 \
-            gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad \
-            gstreamer1.0-pulseaudio \
-            gstreamer1.0-alsa \
-            adwaita-icon-theme \
-            hicolor-icon-theme \
-            librsvg2-common \
-            xvfb
+          # The -dev packages are what is compiled against and what gets
+          # bundled. GStreamer's plugins are what decode SPICE video and play
+          # its audio. librsvg2-common is the gdk-pixbuf SVG loader, which
+          # draws Adwaita's symbolic icons -- without it the bundle has no way
+          # to read an SVG and the toolbar comes up blank. glib-networking is
+          # TLS. patchelf gives the bundle's files their relative RUNPATHs.
+          sudo apt-get install -y --no-install-recommends             build-essential             valac             ninja-build             pkg-config             patchelf             libglib2.0-dev             libgtk-3-dev             libspice-client-gtk-3.0-dev             libgstreamer1.0-dev             gstreamer1.0-plugins-base             gstreamer1.0-plugins-good             gstreamer1.0-plugins-bad             gstreamer1.0-pulseaudio             gstreamer1.0-alsa             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg2-common             openssl             xvfb
+          # 22.04's meson is 0.61; the build needs 1.0.
+          python3 -m pip install --user 'meson>=1.0'
 
-      - name: Check the stack
-        # The interpreter first: this runner is pinned for its glibc, and the
-        # python that comes with it is older than the one a checkout is
-        # developed against. Anything the bundle imports has to exist here.
+      - name: Test
         run: |
-          python3 --version
-          python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk; print("GTK", Gtk.get_major_version(), Gtk.get_minor_version())'
-          python3 -c 'import proxima; print("version", proxima.__version__)'
-
-      - name: Install PyInstaller
-        # Into the system interpreter, deliberately: a venv without
-        # --system-site-packages could not see python3-gi, and PyInstaller
-        # freezes the interpreter it is run by.
-        run: python3 -m pip install --upgrade pyinstaller
+          meson setup build/test -Dspice=enabled
+          meson test -C build/test --print-errorlogs
 
       - name: Build the bundle
-        run: |
-          python3 -m PyInstaller packaging/proxima.spec --noconfirm \
-            --distpath build/dist --workpath build/pyinstaller
+        run: bash packaging/bundle-linux.sh build/dist/proxima
 
       - name: Collect the licenses
         # The bundle redistributes GTK, spice-gtk, GStreamer and their
@@ -102,22 +66,22 @@ jobs:
         # them. Every library in the bundle is traced back to the package it
         # came from, and that package's copyright file is carried along.
         #
-        # Beside the executable rather than under _internal: the deb and the
-        # rpm point at /opt/proxima/licenses.
+        # Beside the executable: the deb and the rpm point at
+        # /opt/proxima/licenses.
         run: |
           set -euo pipefail
-          libdir="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
           out=build/dist/proxima/licenses
           mkdir -p "$out"
+          # By file name, not path: plugins, loaders and modules sit in
+          # subdirectories of the libdir. Only exact name matches count.
           # `|| true` twice, deliberately: dpkg -S exits non-zero for any
-          # library that came from PyInstaller or from a wheel rather than
-          # from a package, and under `set -o pipefail` that one failure is
-          # the exit status of the whole substitution.
+          # name no package owns, and under `set -o pipefail` that one
+          # failure is the exit status of the whole substitution.
           packages=$(
-            find build/dist/proxima -name '*.so*' -printf '%f\n' \
+            find build/dist/proxima -type f \( -name '*.so*' -o -name gst-plugin-scanner \) -printf '%f\n' \
             | while read -r name; do
-                dpkg -S "$libdir/$name" 2>/dev/null | cut -d: -f1 || true
-              done | tr ',' '\n' | sed '/^$/d' | sort -u || true
+                dpkg -S "$name" 2>/dev/null | grep -E "/$name\$" | cut -d: -f1 || true
+              done | tr ',' '\n' | tr -d ' ' | sed '/^$/d' | sort -u || true
           )
           for package in $packages; do
             file="/usr/share/doc/$package/copyright"
@@ -140,8 +104,8 @@ jobs:
           # open a single console -- this one actually builds a session.
           grep -q "SPICE session usable: True" diagnose.txt \
             || { echo "::error::SPICE types cannot be created in this bundle"; exit 1; }
-          # A bundle that cannot read its own pyproject.toml still starts, and
-          # then calls itself 0.0.0+unknown in the About box and in every bug
+          # The version is compiled in from VERSION; a build that lost it
+          # would call itself 0.0.0+unknown in the About box and every bug
           # report that follows.
           ! grep -q "0\.0\.0+unknown" diagnose.txt \
             || { echo "::error::the bundle cannot read its own version"; exit 1; }
@@ -175,40 +139,40 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          # PyGObject and spice-gtk are pacman packages here; a python.org
-          # interpreter cannot load them, which is why the whole Windows
-          # build lives inside MSYS2. See the note at the top of proxima.py.
+          # The compiler, valac and the whole GTK stack, all from pacman: the
+          # bundle carries MSYS2's own DLLs. openh264 is the H.264 decoder;
+          # glib-networking is TLS.
           install: >-
-            mingw-w64-ucrt-x86_64-python
-            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-vala
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-gtk3
             mingw-w64-ucrt-x86_64-spice-gtk
             mingw-w64-ucrt-x86_64-gstreamer
             mingw-w64-ucrt-x86_64-gst-plugins-base
             mingw-w64-ucrt-x86_64-gst-plugins-good
             mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-openh264
+            mingw-w64-ucrt-x86_64-glib-networking
             mingw-w64-ucrt-x86_64-adwaita-icon-theme
-            mingw-w64-ucrt-x86_64-pyinstaller
+            mingw-w64-ucrt-x86_64-openssl
 
-      - name: Check the stack
+      - name: Test
         shell: msys2 {0}
         run: |
-          python --version
-          python -m PyInstaller --version
-          python -c "import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk; print('GTK', Gtk.get_major_version(), Gtk.get_minor_version())"
-          python -c "from proxima.console import SPICE_AVAILABLE; print('SPICE available:', SPICE_AVAILABLE)"
+          meson setup build/test -Dspice=enabled
+          meson test -C build/test --print-errorlogs
 
       - name: Build the bundle
         shell: msys2 {0}
-        run: |
-          python -m PyInstaller packaging/proxima.spec --noconfirm \
-            --distpath build/dist --workpath build/pyinstaller
+        run: bash packaging/bundle-windows.sh build/dist/proxima
 
       - name: Collect the licenses
         # MSYS2 keeps every package's licence under share/licenses, and the
-        # bundle redistributes those packages. Beside the executable rather
-        # than under _internal, to match Linux and because the installer's
-        # licence page points there.
+        # bundle redistributes those packages. Beside the executable, to
+        # match Linux and because the installer's licence page points there.
         shell: msys2 {0}
         run: |
           cp -a "$MSYSTEM_PREFIX/share/licenses" build/dist/proxima/licenses
@@ -239,9 +203,9 @@ jobs:
           # required data as "MISSING" in capitals, and PowerShell's plain
           # -match is case-insensitive -- so it would also fire on any
           # lower-case "missing" that happened to appear in the report.
-          # Fontconfig is one of the required ones here: MSYS2 keeps etc/ one
-          # level above the DLLs, where PyInstaller does not look for it, so
-          # the spec carries it by hand and this is what proves it worked.
+          # Fontconfig is one of the required ones here: it looks for its
+          # configuration beside the DLL that loaded it, which in a bundle is
+          # nothing, so the bundle carries etc/fonts and this proves it.
           if ($out -cmatch "\[MISSING\]") {
             Write-Output "::error::the bundle is missing GTK runtime data"; exit 1
           }
@@ -271,63 +235,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install the GTK stack
+      - name: Install the toolchain and the GTK stack
         # librsvg is the gdk-pixbuf SVG loader, which is what draws Adwaita's
         # symbolic icons; adwaita-icon-theme does not pull it in on macOS the
         # way apt's dependency chain does on Linux, and without either the
         # toolbar comes up blank. spice-gtk brings the whole of GStreamer
-        # with it, codecs included, so nothing else is needed for video.
+        # with it, codecs included. bash because the bundle script needs a
+        # newer one than the 3.2 macOS ships.
         run: |
-          brew install --quiet \
-            pygobject3 \
-            gtk+3 \
-            spice-gtk \
-            adwaita-icon-theme \
-            hicolor-icon-theme \
-            librsvg
+          brew install --quiet             bash             meson             vala             pkgconf             gtk+3             spice-gtk             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg
 
-      - name: Find the interpreter PyGObject was built for
-        # Homebrew builds pygobject3 against its own Python, and a
-        # separately installed PyGObject cannot find the typelibs -- the same
-        # constraint as apt on Linux and pacman on Windows. Which Python that
-        # is changes as Homebrew moves on, so it is read out of the keg
-        # rather than pinned here; the check below fails loudly if the answer
-        # is wrong.
+      - name: Test
         run: |
-          set -euo pipefail
-          version=$(brew list pygobject3 \
-            | sed -n 's|.*/lib/\(python3\.[0-9]*\)/site-packages/.*|\1|p' \
-            | sort -V | tail -1)
-          echo "PYTHON=$(brew --prefix "python@${version#python}")/bin/$version" >> "$GITHUB_ENV"
-
-      - name: Check the stack
-        run: |
-          set -euo pipefail
-          "$PYTHON" --version
-          "$PYTHON" -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk; print("GTK", Gtk.get_major_version(), Gtk.get_minor_version())'
-          "$PYTHON" -c 'import proxima; print("version", proxima.__version__)'
-
-      - name: Install PyInstaller
-        # --break-system-packages: this is Homebrew's Python and it is
-        # externally managed, but it has to be the one PyInstaller runs
-        # under -- it freezes the interpreter it is executed by, and only
-        # this one can import gi.
-        run: |
-          "$PYTHON" -m pip install --break-system-packages --quiet pyinstaller
+          meson setup build/test -Dspice=enabled
+          meson test -C build/test --print-errorlogs
 
       - name: Build the app bundle
-        run: |
-          "$PYTHON" -m PyInstaller packaging/proxima.spec --noconfirm \
-            --distpath build/dist --workpath build/pyinstaller
-
-      - name: Add the third-party notice
-        # No per-package licence collection here: Homebrew has no equivalent
-        # of dpkg -S or MSYS2's share/licenses tree, so what the bundle
-        # carries is named in NOTICE.md instead.
-        run: |
-          set -euo pipefail
-          mkdir -p build/dist/Proxima.app/Contents/Resources
-          cp packaging/NOTICE.md build/dist/Proxima.app/Contents/Resources/
+        # NOTICE.md goes in with it: Homebrew has no equivalent of dpkg -S
+        # or MSYS2's share/licenses tree, so what the bundle carries is named
+        # there instead.
+        run: bash packaging/bundle-macos.sh build/dist
 
       - name: Smoke test the bundle
         # The same checks as the Linux job, for the same reasons; see there.
@@ -365,7 +292,7 @@ jobs:
         # every macOS that could run an arm64 build.
         #
         # Deliberately not versioned. The release job names the file, so the
-        # version is read from pyproject.toml in exactly one place.
+        # version is read from VERSION in exactly one place.
         run: |
           set -euo pipefail
           mkdir -p dmg

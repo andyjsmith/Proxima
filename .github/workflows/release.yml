@@ -2,7 +2,8 @@ name: Release
 
 # Tag-driven: bump the version, commit it, tag the commit, push the tag.
 #
-#     python3 tools/bump_version.py 0.2.0
+#     echo 0.2.0 > VERSION
+#     git commit -am "release: 0.2.0" && git tag v0.2.0
 #     git push origin main --follow-tags
 #
 # The tag is what a release is cut from, so every artifact traces back to one
@@ -39,21 +40,17 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: The tag and pyproject.toml must agree
+      - name: The tag and VERSION must agree
         id: version
-        # pyproject is the only place the version is written -- the app reads
-        # it back at run time -- so this is the only comparison to make.
+        # VERSION is where the version is written -- meson compiles it into
+        # the app, so it is the only comparison to make.
         #
         # With no tag there is nothing to compare and nothing to publish:
-        # the version comes from pyproject, and the run stops after the
+        # the version comes from VERSION, and the run stops after the
         # artifacts are uploaded.
         run: |
           set -euo pipefail
-          project_version=$(python3 -c "
-          import pathlib, tomllib
-          with pathlib.Path('pyproject.toml').open('rb') as fh:
-              print(tomllib.load(fh)['project']['version'])
-          ")
+          project_version=$(tr -d '[:space:]' < VERSION)
           tag="${{ inputs.tag || (github.event_name == 'push' && github.ref_name) || '' }}"
           if [ -z "$tag" ]; then
             echo "no tag: building $project_version from ${{ github.ref_name }} without publishing"
@@ -65,9 +62,9 @@ jobs:
           fi
 
           version="${tag#v}"
-          echo "tag=$version  pyproject=$project_version"
+          echo "tag=$version  VERSION=$project_version"
           if [ "$version" != "$project_version" ]; then
-            echo "::error::tag $tag does not match pyproject.toml ($project_version)"
+            echo "::error::tag $tag does not match VERSION ($project_version)"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -226,7 +223,7 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          python3 tools/fetch_usbdk.py work/usbdk/UsbDk_x64.msi
+          bash tools/fetch-usbdk.sh work/usbdk/UsbDk_x64.msi
           echo "msi=${GITHUB_WORKSPACE}/work/usbdk/UsbDk_x64.msi" >> "$GITHUB_OUTPUT"
 
       - name: Windows installer
@@ -252,7 +249,7 @@ jobs:
         # same place as every other artifact.
         #
         # Not notarized, and signed with nothing but the ad-hoc signature
-        # PyInstaller applies, so Gatekeeper refuses the first open until it
+        # packaging/bundle-macos.sh applies, so Gatekeeper refuses the first open until it
         # is cleared in System Settings -> Privacy & Security. Signing needs
         # a paid Developer ID; see the README.
         run: |

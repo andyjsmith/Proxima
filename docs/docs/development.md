@@ -9,109 +9,75 @@ sidebar_label: Developer documentation
 Building Proxima, running it from source, the test suite, how packages are
 made, and the design decisions that are not guessable from the code.
 
+Proxima is written in Vala on GTK 3, spice-gtk and GStreamer, and built with
+meson. Versions before 2.0 were Python; `settings.json`, saved passwords and
+the metadata block in guest notes are still read and written exactly as 1.x
+wrote them, so an upgrade keeps every connection and preference.
+
 ## Layout
 
 ```
-proxima/
-  api/        Proxmox REST and websocket client, models, certificate pinning,
-              and the metadata block stored in guest notes
-  console/    SPICE, VNC (an RFB client of our own), the serial terminal
-              (a VT emulator of our own), USB redirection, key tables
-  theme/      Stylesheet, fonts, light and dark handling, native chrome
-  ui/         Main window, sidebar, tabs, dialogs, toolbar, status bar
-  config.py   Settings, importable before gi
-  logs.py     Per run log files, importable before gi
-  bundle.py   Fixups a packaged build needs before gi is imported
-packaging/    PyInstaller spec, installer script, icons, plugin list
-tools/        Icon build, smoke test, UsbDk fetch
-tests/        The suite, and the fake Proxmox it runs against
+src/
+  core/       settings, logs, saved secrets, bundle fixups, update check
+  api/        the Proxmox REST client, models, certificate pinning, the
+              metadata stored in guest notes, guest config building
+  console/    the RFB (VNC) client, websocket, VT emulator, termproxy
+  ui/         main window, sidebar, tabs, dialogs, consoles, full screen
+  vapi/       bindings for the few C helpers and the build config
+  main.vala   the entry point
+tests/        GLib logic tests of everything under core, api and console
+packaging/    bundle scripts, installer script, icons, plugin list
+tools/        the UsbDk fetch for the Windows installer
 ```
 
-`config.py` and `logs.py` are deliberately dependency free and importable
-before `gi`. Some of the values they hold, the Pango backend in particular,
-only take effect if they reach the environment before GTK loads.
-
-## Running from source
+## Building and running from source
 
 ```
-python3 proxima.py                 normal start
-python3 proxima.py --diagnose      report the GTK and SPICE stack
-python3 proxima.py --fontconfig    force the FreeType font backend
-python3 proxima.py --debug         log everything, including GLib's own
-python3 proxima.py --logs          print the log directory and exit
+meson setup build/debug            add -Dspice=enabled to insist on SPICE
+meson compile -C build/debug
+./build/debug/proxima              normal start
+./build/debug/proxima --diagnose   report the GTK, GStreamer and SPICE stack
+./build/debug/proxima --debug      log everything, including GLib's own
+./build/debug/proxima --logs       print the log directory and exit
+./build/debug/proxima --fontconfig force the FreeType font backend
 ```
 
-PyGObject, pycairo and spice-gtk come from the system, never from pip. A pip
-installed copy cannot find the GObject typelibs.
+Point `PROXIMA_CONFIG_DIR` at a scratch directory to keep a test run away from
+your real connections, and `PROXIMA_LOG_DIR` to keep its logs apart too.
 
-| | Linux | Windows (MSYS2 UCRT64) | macOS (Homebrew) |
-| --- | --- | --- | --- |
-| GTK stack | `apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-spiceclientgtk-3.0` | `pacman -S mingw-w64-ucrt-x86_64-{python-gobject,gtk3,spice-gtk}` | `brew install pygobject3 gtk+3 spice-gtk adwaita-icon-theme librsvg` |
-| pytest | `apt install python3-pytest python3-pytest-xdist` | `pacman -S mingw-w64-ucrt-x86_64-python-pytest{,-xdist}` | `pip install --break-system-packages pytest pytest-xdist` into the same interpreter |
+| | Packages |
+| --- | --- |
+| Debian/Ubuntu | `apt install build-essential valac meson ninja-build pkg-config libgtk-3-dev libspice-client-gtk-3.0-dev libgstreamer1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad glib-networking librsvg2-common` |
+| Windows (MSYS2 UCRT64) | `pacman -S mingw-w64-ucrt-x86_64-{gcc,vala,meson,ninja,pkgconf,gtk3,spice-gtk,gst-plugins-good,gst-plugins-bad,openh264,glib-networking,adwaita-icon-theme}` |
+| macOS (Homebrew) | `brew install meson vala pkgconf gtk+3 spice-gtk glib-networking adwaita-icon-theme hicolor-icon-theme librsvg` |
 
-On Windows this must run under the MSYS2 UCRT64 Python
-(`C:/msys64/ucrt64/bin/python.exe`), not a python.org install. PyGObject and
-spice-gtk come from pacman and will not load anywhere else.
+On Windows build from an MSYS2 UCRT64 shell, or with `C:\msys64\ucrt64\bin`
+first on `PATH`. MSYS2's spice-gtk pkg-config file names an introspection
+package that is not installed by default; `meson.build` finds the libraries
+directly when that happens.
 
-On macOS, Homebrew's `pygobject3` is built against a specific Homebrew Python.
-Find it with `brew list pygobject3 | grep site-packages` and run Proxima with
-that interpreter. `pyproject.toml` declares no runtime dependencies, so no
-`pip install` is needed at all. `adwaita-icon-theme` and `librsvg` do not
-arrive for free the way apt's dependency chain brings them. Without the theme,
-toolbar and menu buttons come up blank, and without librsvg's gdk-pixbuf loader
-nothing can read the SVGs the symbolic icons are drawn from.
+On macOS `adwaita-icon-theme` and `librsvg` do not arrive for free the way
+apt's dependency chain brings them. Without the theme, toolbar and menu
+buttons come up blank, and without librsvg's gdk-pixbuf loader nothing can
+read the SVGs the symbolic icons are drawn from.
 
-If a console opens to `GLib-GIRepository-WARNING: Failed to load shared library
-'libgobject-2.0.0.dylib'` from `gst-plugin-scanner`, put Homebrew's lib
-directory on the fallback search path before launching:
-
-```sh
-export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib"
-```
-
-A plain `dlopen()` of a bare filename, which is how GIRepository loads the
-library a typelib names, does not otherwise see it, and recent macOS no longer
-searches `/usr/local/lib` by default.
-
-A source checkout never checks for updates. The version there comes from
-`pyproject.toml`, which is routinely behind the tree it describes.
+A source checkout never checks for updates.
 
 ## Tests
 
-The suite builds the real UI against a fake Proxmox and pumps the GTK main
-loop. That catches what only shows up once the widgets are realised: wrong
-signal signatures, bad CSS, missing icons, TreeStore column mismatches. No
-server is needed. The fakes and the main loop pump live in `tests/conftest.py`.
-
 ```
-python3 -m pytest                  everything, about 30s, eight at a time
-python3 -m pytest -k console       one area
-python3 -m pytest -n0              serially, for a readable failure
-python3 tools/smoke_test.py        the old entry point, same thing
+meson test -C build/debug                  everything, a few seconds
+meson test -C build/debug client           one suite
+meson test -C build/debug --print-errorlogs
 ```
 
-Windows are module scoped. The tests in a file run in order against one window,
-each putting back whatever it changed. That is why the run is split by file
-(`--dist loadfile` in `pyproject.toml`) rather than by test: a file has to stay
-on one worker, and several windows opening and closing at once is the suite
-working as intended.
-
-Wall clock is bounded by the slowest single file, so the way to make the suite
-faster is to shorten its longest file, not to add workers. Find it with
-`python3 -m pytest -n0 --durations=0`. Prefer `pump_until(...)` over `pump(n)`
-when adding a test. A fixed sleep is both slower than it needs to be on a good
-machine and too short on a busy one.
-
-## Formatting and linting
-
-```
-uv run --only-group dev ruff check .          must pass
-uv run --only-group dev ruff format --diff .  advisory
-```
-
-`ruff check` is enforced in CI. The tree is `ruff format` clean as well, but
-the format job is `continue-on-error`, so it reports the diff without failing
-the build. Drop that line from `ci.yml` to make it binding.
+The tests cover everything below the UI: the JSON reader and writer (which
+must reproduce 1.x's `settings.json` byte for byte), settings, secrets, the
+API client against a local HTTPS server, models, notes metadata, device and
+guest config strings, DES, RFB, the VT emulator, the websocket and termproxy
+clients, the update check and the bundle fixups. None of them opens a window,
+so they leave the screen and mouse alone. The UI itself is checked by running
+it.
 
 ## Icons
 
@@ -128,35 +94,36 @@ gtk3-icon-browser        MSYS2: mingw-w64-ucrt-x86_64-gtk3
 Prefer the `-symbolic` variants. They recolour to match the theme, which is
 what the toolbar and status bar rely on.
 
-The application icon is `packaging/proxima.png`. After changing it, run
-`python3 tools/make_icon.py` to rebuild `packaging/proxima.ico`, which is what
-Windows uses for the executable, the installer and the taskbar.
+The application icon is `packaging/proxima.png`, compiled into the program as
+a resource. `packaging/proxima.ico` is what Windows uses for the executable,
+the installer and the taskbar; rebuild it from the PNG with any icon tool
+(ImageMagick: `magick proxima.png -define icon:auto-resize=256,64,48,32,16
+proxima.ico`).
 
 ## CI
 
 | Workflow | |
 | --- | --- |
-| `ci.yml` | Format (advisory), lint, and the test suite on Linux under Xvfb with openbox, since the fullscreen tests wait on real window state changes. |
+| `ci.yml` | Builds and runs the tests on Linux, and shellchecks the packaging scripts. |
 | `build.yml` | Standalone builds for all three platforms, uploaded as artifacts. Not run on push. Start it from **Actions > Build > Run workflow**, or put a `build-please` label on a pull request. |
 | `release.yml` | Everything under Releasing. |
 
 ## Releasing
 
 A release is cut from a tag, so every artifact traces back to one commit. The
-version lives in `pyproject.toml` and nowhere else, and the app reads it back
-at run time.
+version lives in `VERSION`, which meson compiles into the app.
 
 ```
-uv version 0.2.0                     or: uv version --bump minor
+echo 0.2.0 > VERSION
 git commit -am "release: v0.2.0"
 git tag -a v0.2.0 -m "Proxima 0.2.0"
 git push origin main --follow-tags
 ```
 
-The workflow refuses to publish a tag whose version does not match
-`pyproject.toml`. A version with a suffix such as `0.2.0-rc1` is published as a
-pre-release. `workflow_dispatch` rebuilds an existing tag and re-uploads the
-files, for when a build fails for reasons unrelated to the code.
+The workflow refuses to publish a tag whose version does not match `VERSION`.
+A version with a suffix such as `0.2.0-rc1` is published as a pre-release.
+`workflow_dispatch` rebuilds an existing tag and re-uploads the files, for when
+a build fails for reasons unrelated to the code.
 
 Pushing the tag builds all three platforms and publishes the installer, zip,
 Linux tarball, AppImage, deb, rpm, the macOS disk image and `SHA256SUMS`.
@@ -168,123 +135,90 @@ leave the tag box empty. Everything is built and packaged from the branch you
 picked and uploaded as a `release-<version>` workflow artifact. Nothing is
 published and no tag is touched.
 
-The version on those files comes from `pyproject.toml`, which on a branch is
-whatever the last release left behind. They are for testing, not for handing
-out.
+The version on those files comes from `VERSION`, which on a branch is whatever
+the last release left behind. They are for testing, not for handing out.
 
 ## What is in a package
 
-Everything. No package asks the user to install GTK, spice-gtk, GStreamer or
-Python. All three platforms are built by PyInstaller from one spec,
-`packaging/proxima.spec`, and always `--onedir`, never `--onefile`, which would
-unpack 200 MB to a temporary directory on every start.
+Everything. No package asks the user to install GTK, spice-gtk or GStreamer.
+All three platforms are built from the same sources and gathered into one folder by a
+script per platform:
 
-PyInstaller earns its place three times over.
+| | Script | Libraries | Found by |
+| --- | --- | --- | --- |
+| Windows | `packaging/bundle-windows.sh` | DLLs beside `proxima.exe` | Windows' own search order |
+| Linux | `packaging/bundle-linux.sh` | `lib/` beside `proxima` | `RUNPATH` of `$ORIGIN/lib`, set with `patchelf` |
+| macOS | `packaging/bundle-macos.sh` | `Proxima.app/Contents/Resources/lib` | every load command rewritten to `@rpath`, then signed again ad hoc |
 
-- It ships runtime hooks for the whole GNOME stack (`pyi_rth_gi`,
-  `_gdkpixbuf`, `_gio`, `_glib`, `_gstreamer`, `_gtk`) which set
-  `GI_TYPELIB_PATH`, `GDK_PIXBUF_MODULE_FILE`, `GIO_MODULE_DIR`,
-  `XDG_DATA_DIRS` and the `GST_PLUGIN_*` variables before any of our code runs.
-  Those paths otherwise have to be worked out by hand, because GTK loads most
-  of itself at run time from directories compiled into it on the build machine.
-- Its binary analysis follows the shared libraries the plugins pull in, not
-  only what the program links against, which is what puts the codecs behind the
-  GStreamer plugins into the bundle.
-- On macOS it rewrites Mach-O load commands. A Homebrew dylib records its
-  dependencies as absolute paths back into the Cellar, unlike an ELF SONAME
-  which is only a name, so copying one next to the executable achieves nothing
-  until every load command in every copied library is rewritten. That is what
-  makes a Homebrew GTK relocatable at all.
+Each script walks the import tables of the executable and of every plugin and
+module it copies (`objdump -p`, `ldd`, `otool -L`), so the codecs behind the
+GStreamer plugins come along exactly as GTK does. Linux leaves out what has to
+come from the host: glibc, the X11, Wayland and GL stack, fontconfig, ALSA and
+PulseAudio, the list `bundle-linux.sh` spells out. Build it on the oldest
+distribution it should run on; CI uses Ubuntu 22.04.
+
+GTK loads most of itself at run time from directories compiled into it on the
+build machine. `src/core/bundle.vala` points it at the bundle's own instead,
+before GTK or GStreamer start: pixbuf loaders, GIO modules (TLS), GSettings
+schemas, icon themes, GStreamer's plugins and scanner, and on Windows and
+macOS fontconfig's configuration. A bundle is recognised by the
+`proxima-bundle` marker file the scripts write into its root, so a build tree
+is never mistaken for one.
+
+Two caches name files by absolute path: the pixbuf loaders' and, on Linux,
+GTK's input methods'. The scripts write them with an `@BUNDLE_ROOT@` token,
+and `bundle.vala` writes the real path into a copy in the config directory.
+The GStreamer registry goes there too. Nothing writes to `Program Files` or
+`/opt`, so a registry inside the bundle would mean rescanning every plugin on
+every start.
 
 The macOS `.dmg` is made by the macOS build job with `hdiutil`, which exists
 only on a Mac, and is handed to the release job already built. It is an LZFSE
 compressed HFS+ image holding `Proxima.app` and an `/Applications` symlink,
 with no window styling. The release job only renames it, so the version comes
-from `pyproject.toml` like every other artifact.
-
-Linux and Windows were built with Nuitka until they were not. Measured on one
-Windows machine, the same commit built both ways (Nuitka 4.1.3, Python 3.14,
-best of five, in bundle):
-
-| | Nuitka | PyInstaller |
-| --- | --- | --- |
-| `Terminal.feed`, 1500 screens of escape sequences | 145 ms | **112 ms** |
-| `des.vnc_response` x2000 | 440 ms | **367 ms** |
-| `Guest.from_api` x4000 | 91 ms | **14 ms** |
-| `--logs`, process start to exit | **7 ms** | 132 ms |
-| `--diagnose`, the whole stack up | **314 ms** | 685 ms |
-| build, cold cache | 122 s | **30 s** |
-| bundle | 200 MB | **193 MB** |
-
-Compiled code is slower here, not faster. CPython 3.14's specialising
-interpreter beats Nuitka's C on all three hot paths, and dataclass
-construction, which is most of what parsing an API response is, by six times.
-What compiling bought was startup, about 350 ms, paid once per launch against a
-bundle that takes a second and a half to open a window either way.
-
-Two things PyInstaller does not know about are supplied in
-`packaging/pyinstaller/hooks/`: spice-gtk, which it has no hook for and which
-`proxima/console/spicelib.py` imports through `importlib` so nothing in the
-module graph names it either. A gi namespace is not a file on disk, so it needs
-a `pre_safe_import_module` hook as well as an ordinary one. Without that first
-half the hidden import is reported as not found and the typelib is silently
-left out, which produces a bundle whose SPICE console cannot create a single
-object.
-
-Two more it gets wrong, both handled by `proxima/bundle.py` before anything
-imports `gi`.
-
-- **fontconfig.** PyInstaller looks for GTK's sysconfdir beside the GLib DLL,
-  where a GTK built the usual way keeps it. MSYS2 keeps it one level up in
-  `ucrt64/etc`, so the Windows bundle comes up with no fontconfig configuration
-  at all. The spec carries `etc/fonts` by hand and `bundle.py` points
-  `FONTCONFIG_FILE` at it. Only Windows needs this.
-- **The GStreamer registry.** `pyi_rth_gstreamer` puts it inside the bundle,
-  which is fine in a downloads folder and wrong once the thing is installed.
-  Nothing writes to `Program Files` or `/opt`, so every start would rescan every
-  plugin. `bundle.py` moves it to the config directory.
+from `VERSION` like every other artifact.
 
 `packaging/gst-plugins.txt` is the list of GStreamer plugins a build carries.
 Shipping every plugin costs about 200 MB, nearly all of it encoders a client
 never uses.
 
-The Windows installer can also carry the UsbDk driver. `tools/fetch_usbdk.py`
+The Windows installer can also carry the UsbDk driver. `tools/fetch-usbdk.sh`
 downloads the latest x64 MSI at package time and the release workflow passes it
 to `makensis` as `-DUSBDK=...`. Without that define the installer compiles as
 before and simply does not offer the driver.
 
 ## Building one locally
 
-macOS, with the interpreter Homebrew built `pygobject3` against:
+Windows, from an MSYS2 UCRT64 shell (or with `C:\msys64\ucrt64\bin` first on
+`PATH`), with the packages the Windows job in `build.yml` installs:
 
 ```sh
-python3 -m pip install --break-system-packages pyinstaller
-python3 -m PyInstaller packaging/proxima.spec --noconfirm \
-    --distpath build/dist --workpath build/pyinstaller
-./build/dist/Proxima.app/Contents/MacOS/proxima --diagnose
-```
-
-Windows, from an MSYS2 UCRT64 shell, with PyInstaller from pacman
-(`mingw-w64-ucrt-x86_64-pyinstaller`) rather than pip, so it runs under the
-same interpreter `python-gobject` was built for:
-
-```sh
-python -m PyInstaller packaging/proxima.spec --noconfirm \
-    --distpath build/dist --workpath build/pyinstaller
+bash packaging/bundle-windows.sh build/dist/proxima
 ./build/dist/proxima/proxima.exe --diagnose
 ```
 
-Linux is the same command again, with `python3` from apt and PyInstaller from
-pip.
+Linux, with the packages the Linux job installs and meson 1.0 or later:
 
-A build that is interrupted can leave a lock in `build/pyinstaller/` that fails
-the next one with `PermissionError: [WinError 5]` on
-`_pyi_gschema_compilation`. Delete the work directory and build again.
-`--noconfirm` does not cover it.
+```sh
+bash packaging/bundle-linux.sh build/dist/proxima
+./build/dist/proxima/proxima --diagnose
+```
+
+macOS, with the Homebrew packages the macOS job installs. The script needs
+Homebrew's bash; the one macOS ships is too old:
+
+```sh
+bash packaging/bundle-macos.sh build/dist
+./build/dist/Proxima.app/Contents/MacOS/proxima --diagnose
+```
+
+All three build into `build/release` first. Delete that directory to start
+from a clean configuration.
 
 Check `--diagnose` output before trusting a local bundle. `[MISSING]` on any
 required line, or `SPICE session usable: False`, is the same failure CI would
-have caught.
+have caught. Run it with `PATH` cut down to the system's own directories to be
+sure the bundle is not borrowing from the build machine.
 
 H.264 is the codec worth checking on macOS. Homebrew ships no `openh264` plugin
 at all, only `gst-libav` (left out for its licence and its size) and the x264
@@ -373,8 +307,8 @@ and an action answered by both timers at once.
 
 ## Terminals and framebuffers are ours
 
-`proxima/console/vt.py` is the terminal emulator and `proxima/console/rfb.py`
-the VNC client, for the same reason `proxima/ui/graphs.py` draws with cairo
+`src/console/vt.vala` is the terminal emulator and `src/console/rfb.vala`
+the VNC client, for the same reason `src/ui/graphs.vala` draws with cairo
 rather than pulling in a charting library: nothing new to install, on either
 platform. VTE is the obvious answer on Linux and does not exist on Windows,
 since MSYS2 ships no `vte3` for any mingw target.
@@ -395,7 +329,7 @@ restating, because none of them are guessable.
 
 Proxmox has no per guest storage for third party settings, so folders and the
 server side per guest settings live in a delimited block inside the guest's
-description. `proxima/api/notes.py` owns the format. Three rules keep it from
+description. `src/api/notes.vala` owns the format. Three rules keep it from
 destroying somebody's notes: the block is found wherever it happens to be,
 writing replaces it in place, and a malformed block is treated as absent rather
 than reinterpreted.

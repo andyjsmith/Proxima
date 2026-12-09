@@ -5,7 +5,7 @@
 ; keeps the two apart: it points SHCTX, $INSTDIR and the uninstall registry
 ; entries at the right hive for whichever was chosen.
 ;
-; Built from a finished PyInstaller bundle, not from source:
+; Built from a finished bundle (packaging/bundle-windows.sh), not from source:
 ;
 ;   makensis -DVERSION=1.2.3 -DDIST=../build/dist/proxima \
 ;            -DOUTFILE=proxima-1.2.3-windows-x86_64-setup.exe packaging/proxima.nsi
