@@ -54,6 +54,10 @@ namespace OptionFields {
             spin.digits = digits;
             widget = spin;
         }
+        public Number memory () {
+            Forms.memory (spin);
+            return this;
+        }
         public override string? read () {
             if (spin.value == empty) {
                 return null;
@@ -337,8 +341,8 @@ public class GuestOptionsDialog : Gtk.Dialog {
                                   "0 for no limit");
         field<OptionFields.Number> (grid, "CPU units", new OptionFields.Number ("cpuunits", null, 0, 500000, 1, 0),
                                   "Relative weight; 0 to leave it at the default");
-        field<OptionFields.Number> (grid, "Memory (MiB)", new OptionFields.Number ("memory", null, 16, 4194304, 64, 512));
-        field<OptionFields.Number> (grid, "Swap (MiB)", new OptionFields.Number ("swap", null, 0, 4194304, 64, 512));
+        field<OptionFields.Number> (grid, "Memory (MiB)", new OptionFields.Number ("memory", null, 16, 4194304, 64, 512).memory ());
+        field<OptionFields.Number> (grid, "Swap (MiB)", new OptionFields.Number ("swap", null, 0, 4194304, 64, 512).memory ());
         grid.add_note ("Containers take memory and CPU changes at once, even while running. Disks and mount "
                        + "points are under Hardware.");
         return grid;

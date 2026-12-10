@@ -440,10 +440,10 @@ public class CreateVmDialog : Wizard {
 
     private Gtk.Widget memory_page () {
         var grid = new FormGrid ();
-        memory_spin = Forms.spin (16, 4 * 1024 * 1024, 256, 2048);
+        memory_spin = Forms.memory (Forms.spin (16, 4 * 1024 * 1024, 256, 2048));
         memory_spin.value_changed.connect (sync);
         grid.add_row ("Memory (MiB)", memory_spin);
-        balloon_spin = Forms.spin (0, 4 * 1024 * 1024, 256, 2048);
+        balloon_spin = Forms.memory (Forms.spin (0, 4 * 1024 * 1024, 256, 2048));
         balloon_spin.value_changed.connect (refresh);
         grid.add_row ("Minimum memory (MiB)", balloon_spin, "The least the guest will be left with. Equal to "
                                                            + "Memory turns reclaiming off but keeps the device.");

@@ -318,9 +318,10 @@ public class VMSettingsDialog : Gtk.Dialog {
         sync_nested ();
 
         grid.attach (heading ("Memory"), 0, row++, 2, 1);
-        spin (grid, row++, "Memory (MiB)", "memory", 16, 4194304, 512);
-        spin (grid, row++, "Minimum (MiB)", "balloon", 0, 4194304, 0,
-              "Ballooning floor. 0 turns the balloon driver off, so the guest keeps all of its memory.");
+        Forms.memory (spin (grid, row++, "Memory (MiB)", "memory", 16, 4194304, 512));
+        Forms.memory (spin (grid, row++, "Minimum (MiB)", "balloon", 0, 4194304, 0,
+                            "Ballooning floor. 0 turns the balloon driver off, so the guest keeps all of its "
+                            + "memory. Sizes such as 2G are converted to MiB."));
 
         grid.attach (heading ("Display"), 0, row++, 2, 1);
         grid.attach (Dialogs.key_label ("Graphics card"), 0, row, 1, 1);

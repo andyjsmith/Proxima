@@ -152,9 +152,9 @@ public class CreateCtDialog : Wizard {
 
     private Gtk.Widget memory_page () {
         var grid = new FormGrid ();
-        memory_spin = Forms.spin (16, 4 * 1024 * 1024, 256, 512);
+        memory_spin = Forms.memory (Forms.spin (16, 4 * 1024 * 1024, 256, 512));
         grid.add_row ("Memory (MiB)", memory_spin);
-        swap_spin = Forms.spin (0, 4 * 1024 * 1024, 256, 512);
+        swap_spin = Forms.memory (Forms.spin (0, 4 * 1024 * 1024, 256, 512));
         grid.add_row ("Swap (MiB)", swap_spin);
         return grid;
     }

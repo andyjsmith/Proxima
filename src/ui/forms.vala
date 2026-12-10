@@ -101,6 +101,25 @@ namespace Forms {
         return widget;
     }
 
+    /* A spin button in MiB that also takes sizes with units: "4G", "4GB",
+     * "1.5 GiB", "512M" are converted as the box is left or Enter pressed. */
+    public Gtk.SpinButton memory (Gtk.SpinButton widget) {
+        widget.numeric = false;
+        widget.input.connect ((out new_value) => {
+            var mib = GuestConfig.parse_mib (widget.text);
+            if (mib < 0) {
+                new_value = widget.value;
+                return Gtk.INPUT_ERROR;
+            }
+            new_value = (double) mib;
+            return 1;
+        });
+        if (widget.tooltip_text == null) {
+            widget.tooltip_text = "MiB, or a size with its unit: 4G, 4GB, 512M";
+        }
+        return widget;
+    }
+
     public Gtk.ComboBoxText choices (string[,] pairs, string? active = null) {
         var combo = new Gtk.ComboBoxText ();
         for (int i = 0; i < pairs.length[0]; i++) {

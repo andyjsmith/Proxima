@@ -24,6 +24,20 @@ void test_sizes_read_and_write_as_proxmox_does () {
     assert (proxmox_size (1000) == "1000");
     assert (human_size ((int64) 3 << 29) == "1.5 GiB");
     assert (human_size (512) == "512 B");
+    // Memory boxes: plain numbers are MiB, units are converted.
+    assert (parse_mib ("2048") == 2048);
+    assert (parse_mib ("4G") == 4096);
+    assert (parse_mib ("4GB") == 4096);
+    assert (parse_mib ("4 GiB") == 4096);
+    assert (parse_mib ("1.5g") == 1536);
+    assert (parse_mib ("512M") == 512);
+    assert (parse_mib ("512mb") == 512);
+    assert (parse_mib ("1T") == 1048576);
+    assert (parse_mib ("2048K") == 2);
+    assert (parse_mib ("") == -1);
+    assert (parse_mib ("lots") == -1);
+    assert (parse_mib ("G") == -1);
+    assert (parse_mib ("-1G") == -1);
 }
 
 void test_volumes_split_into_storage_and_name () {

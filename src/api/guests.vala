@@ -37,6 +37,44 @@ public int64 parse_size (string? text) {
     return (int64) (number * multiplier);
 }
 
+/* A memory amount as typed: a plain number is MiB, as Proxmox counts
+ * memory; otherwise K, M, G or T with an optional B or iB ("4G", "4 GB",
+ * "1.5GiB", "512m"). Whole MiB, or -1 if it is not a size. */
+public int64 parse_mib (string? text) {
+    var value = (text ?? "").strip ().down ().replace (" ", "");
+    if (value == "") {
+        return -1;
+    }
+    if (value.has_suffix ("ib")) {
+        value = value.substring (0, value.length - 2);
+    } else if (value.has_suffix ("b")) {
+        value = value.substring (0, value.length - 1);
+    }
+    double scale = 1;   // MiB
+    if (value != "") {
+        switch (value[value.length - 1]) {
+        case 'k': scale = 1.0 / 1024; break;
+        case 'm': scale = 1; break;
+        case 'g': scale = 1024; break;
+        case 't': scale = 1024 * 1024; break;
+        default: scale = 0; break;
+        }
+        if (scale != 0) {
+            value = value.substring (0, value.length - 1);
+        } else {
+            scale = 1;
+        }
+    }
+    if (value == "") {
+        return -1;
+    }
+    double number;
+    if (!double.try_parse (value, out number) || number < 0) {
+        return -1;
+    }
+    return (int64) Math.round (number * scale);
+}
+
 /* Bytes as Proxmox writes a size: the largest unit that divides evenly. */
 public string proxmox_size (int64 bytes) {
     string[] units = { "T", "G", "M", "K" };
