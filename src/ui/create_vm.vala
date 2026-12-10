@@ -187,6 +187,9 @@ public class CreateVmDialog : Wizard {
     private Gtk.SpinButton memory_spin;
     private Gtk.CheckButton balloon_check;
     private Gtk.SpinButton balloon_spin;
+    // Minimum memory follows Memory, as in the web UI, until it is edited.
+    private bool balloon_edited = false;
+    private bool balloon_following = false;
 
     private Gtk.CheckButton no_network;
     private NicForm nic;
@@ -444,9 +447,15 @@ public class CreateVmDialog : Wizard {
         memory_spin.value_changed.connect (sync);
         grid.add_row ("Memory (MiB)", memory_spin);
         balloon_spin = Forms.memory (Forms.spin (0, 4 * 1024 * 1024, 256, 2048));
-        balloon_spin.value_changed.connect (refresh);
-        grid.add_row ("Minimum memory (MiB)", balloon_spin, "The least the guest will be left with. Equal to "
-                                                           + "Memory turns reclaiming off but keeps the device.");
+        balloon_spin.value_changed.connect (() => {
+            if (!balloon_following) {
+                balloon_edited = true;
+            }
+            refresh ();
+        });
+        grid.add_row ("Minimum memory (MiB)", balloon_spin, "Follows Memory until changed. The least the guest "
+                                                           + "will be left with. Equal to Memory turns reclaiming "
+                                                           + "off but keeps the device.");
         balloon_check = new Gtk.CheckButton.with_label ("Ballooning device");
         balloon_check.active = true;
         balloon_check.toggled.connect (sync);
@@ -756,7 +765,12 @@ public class CreateVmDialog : Wizard {
         tpm_storage.set_usable (tpm_check.active);
         total_cores.label = "%d".printf ((int) (sockets_spin.value * cores_spin.value));
         balloon_spin.sensitive = balloon_check.active;
+        balloon_following = true;
         balloon_spin.adjustment.upper = memory_spin.value;
+        if (!balloon_edited) {
+            balloon_spin.value = memory_spin.value;
+        }
+        balloon_following = false;
         nic.set_sensitive (!no_network.active);
         refresh ();
     }
