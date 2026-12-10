@@ -507,8 +507,11 @@ public class JsonValue : Object {
         unowned uint8[] raw = data.get_data ();
         var text = new StringBuilder.sized (raw.length + 1);
         text.append_len ((string) raw, raw.length);
+        // A server's text can hold bytes that are not UTF-8 (a journal line
+        // from a misbehaving program, a file name in another encoding).
+        // They become U+FFFD rather than costing the whole reply.
         if (!text.str.validate ()) {
-            throw new JsonError.SYNTAX ("not UTF-8");
+            return parse (text.str.make_valid ());
         }
         return parse (text.str);
     }

@@ -8,6 +8,7 @@
 namespace Proxima {
 
 public class HardwareDialog : Gtk.Dialog {
+    private Busy busy;
     private MainWindow main;
     private ProxmoxApi api;
     private Guest guest;
@@ -94,7 +95,8 @@ public class HardwareDialog : Gtk.Dialog {
         var box = get_content_area ();
         box.spacing = 6;
         box.border_width = 8;
-        box.pack_start (scroll, true, true, 0);
+        busy = new Busy (scroll);
+        box.pack_start (busy, true, true, 0);
         box.pack_start (actions, false, false, 0);
         box.pack_start (extras, false, false, 0);
         box.pack_start (status, false, false, 0);
@@ -130,7 +132,7 @@ public class HardwareDialog : Gtk.Dialog {
 
     private void reload (owned Background.Done? then = null) {
         JsonValue? fresh = null;
-        Background.run ("hardware", () => { fresh = api.guest_config (guest.node, guest.vmid, kind); }, (problem) => {
+        busy.fetch ("hardware", () => { fresh = api.guest_config (guest.node, guest.vmid, kind); }, (problem) => {
             if (problem != null) {
                 say (problem, true);
                 return;

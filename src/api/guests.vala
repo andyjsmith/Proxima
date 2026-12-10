@@ -388,71 +388,180 @@ public bool wants_uefi_and_tpm (string ostype) {
     return ostype == "win11";
 }
 
+/* The web UI's operating system choice: a type, then a version of it. */
+public const string[,] OS_FAMILIES = {
+    { "linux", "Linux" }, { "windows", "Microsoft Windows" }, { "solaris", "Solaris Kernel" }, { "other", "Other" },
+};
+
+public Choice[] os_versions (string family) {
+    switch (family) {
+    case "linux":
+        return { new Choice ("l26", "6.x - 2.6 Kernel"), new Choice ("l24", "2.4 Kernel") };
+    case "windows":
+        return {
+            new Choice ("win11", "11/2022/2025"), new Choice ("win10", "10/2016/2019"),
+            new Choice ("win8", "8.x/2012/2012r2"), new Choice ("win7", "7/2008r2"),
+            new Choice ("wvista", "Vista/2008"), new Choice ("wxp", "XP/2003"), new Choice ("w2k", "2000"),
+        };
+    case "solaris":
+        return { new Choice ("solaris", "-") };
+    default:
+        return { new Choice ("other", "-") };
+    }
+}
+
+public string os_family (string ostype) {
+    if (ostype == "l26" || ostype == "l24") {
+        return "linux";
+    }
+    if (is_windows (ostype)) {
+        return "windows";
+    }
+    return ostype == "solaris" ? "solaris" : "other";
+}
+
+/* Storage types that keep disks as files, and so offer a choice of format. */
+public bool file_storage (string type) {
+    return type in new string[] { "dir", "nfs", "cifs", "glusterfs", "cephfs", "btrfs" };
+}
+
+/* One disk of a new VM, with the web UI's defaults. */
+public class DiskSpec : Object {
+    public string bus = "scsi";
+    public int index = 0;
+    public string storage = "";
+    public int gib = 32;
+    public string format = "";      // "" = the storage's own; raw, qcow2 or vmdk on file storage
+    public string cache = "";       // "" = Proxmox's default (no cache)
+    public bool discard = false;
+    public bool iothread = true;
+    public bool ssd = false;
+    public bool read_only = false;
+    public bool backup = true;
+    public bool replicate = true;
+    public string aio = "";         // "" = io_uring; native or threads
+
+    public string key { owned get { return "%s%d".printf (bus, index); } }
+
+    /* The disk string a create call takes: "<storage>:<GiB>,options". */
+    public string value (string scsihw) {
+        var parts = new StringBuilder ();
+        parts.append_printf ("%s:%d", storage, gib);
+        if (format != "") {
+            parts.append_printf (",format=%s", format);
+        }
+        if (cache != "") {
+            parts.append_printf (",cache=%s", cache);
+        }
+        if (discard) {
+            parts.append (",discard=on");
+        }
+        // ssd= and iothread= mean nothing on some buses; ro= only on SCSI
+        // and VirtIO.
+        if (ssd && bus != "virtio") {
+            parts.append (",ssd=1");
+        }
+        if (iothread && (bus == "virtio" || (bus == "scsi" && scsihw == "virtio-scsi-single"))) {
+            parts.append (",iothread=1");
+        }
+        if (read_only && (bus == "scsi" || bus == "virtio")) {
+            parts.append (",ro=1");
+        }
+        if (!backup) {
+            parts.append (",backup=0");
+        }
+        if (!replicate) {
+            parts.append (",replicate=0");
+        }
+        if (aio != "") {
+            parts.append_printf (",aio=%s", aio);
+        }
+        return parts.str;
+    }
+}
+
+/* One network device: the parts VMs and containers share. */
+public class NicSpec : Object {
+    public string bridge = "vmbr0";     // "" = no network
+    public string model = "virtio";     // VMs only
+    public int vlan = -1;
+    public bool firewall = true;
+    public bool disconnected = false;
+    public string mac = "";             // "" = generated
+    public int mtu = 0;                 // 0 = the bridge's
+    public double rate = 0;             // MB/s, 0 = unlimited
+    public int queues = 0;              // VMs only, 0 = off
+
+    /* A VM's net0: "virtio=<mac>,bridge=vmbr0,...". */
+    public string vm_value () {
+        var value = mac != "" ? "%s=%s,bridge=%s".printf (model, mac, bridge) : "%s,bridge=%s".printf (model, bridge);
+        return value + extras (true);
+    }
+
+    public string extras (bool vm) {
+        var value = new StringBuilder ();
+        if (firewall) {
+            value.append (",firewall=1");
+        }
+        if (disconnected) {
+            value.append (",link_down=1");
+        }
+        if (vlan > 0) {
+            value.append_printf (",tag=%d", vlan);
+        }
+        if (mtu > 0) {
+            value.append_printf (",mtu=%d", mtu);
+        }
+        if (rate > 0) {
+            value.append_printf (",rate=%s", JsonValue.format_double (rate));
+        }
+        if (vm && queues > 0) {
+            value.append_printf (",queues=%d", queues);
+        }
+        return value.str;
+    }
+}
+
 public class VmSpec : Object {
     public int64 vmid;
     public string name = "";
     public string ostype = "l26";
     public string? iso = null;          // volid, or null for no media
     public bool physical_cd = false;   // the host's drive instead of an ISO
+    public string? virtio_iso = null;   // the VirtIO drivers ISO, as a second CD
     public string machine = "q35";      // "" for i440fx
     public string bios = "seabios";     // or "ovmf"
     public string? efi_storage = null;
     public bool secure_boot_keys = true;
     public string? tpm_storage = null;
     public string scsihw = "virtio-scsi-single";
+    public string vga = "";             // "" = Proxmox's default
     public bool agent = true;
-    public string disk_bus = "scsi";
-    public string disk_storage = "";
-    public int disk_gib = 32;
-    public string disk_cache = "";      // "" = Proxmox's default (none)
-    public bool disk_discard = true;
-    public bool disk_ssd = false;
-    public bool disk_iothread = true;
+    public GenericArray<DiskSpec> disks = new GenericArray<DiskSpec> ();
     public int sockets = 1;
     public int cores = 2;
     public string cpu = Devices.DEFAULT_CPU_MODEL;
     public int64 memory_mib = 2048;
     public int64 balloon_min_mib = -1;  // -1 = leave ballooning as default
-    public string bridge = "vmbr0";     // "" = no network
-    public string nic_model = "virtio";
-    public int vlan = -1;
-    public bool firewall = true;
+    public NicSpec? nic = new NicSpec ();
     public bool onboot = false;
     public bool start = false;
     public string tags = "";
     public string? pool = null;
 
-    public string disk_key { owned get { return disk_bus + "0"; } }
-
-    /* The disk string a create call takes: "<storage>:<GiB>,options". */
-    public string disk_value () {
-        var parts = new StringBuilder ();
-        parts.append_printf ("%s:%d", disk_storage, disk_gib);
-        if (disk_cache != "") {
-            parts.append_printf (",cache=%s", disk_cache);
+    /* The installer CD sits on ide2, where the web UI puts it; the driver
+     * CD on the first IDE (or SATA) slot no disk has taken. */
+    public string? virtio_slot () {
+        string[] taken = { "ide2" };
+        foreach (var disk in disks.data) {
+            taken += disk.key;
         }
-        if (disk_discard) {
-            parts.append (",discard=on");
+        foreach (var slot in new string[] { "ide0", "ide1", "ide3", "sata0", "sata1", "sata2", "sata3" }) {
+            if (!(slot in taken)) {
+                return slot;
+            }
         }
-        // ssd= and iothread= mean nothing on every bus.
-        if (disk_ssd && disk_bus != "virtio") {
-            parts.append (",ssd=1");
-        }
-        if (disk_iothread && (disk_bus == "virtio" || (disk_bus == "scsi" && scsihw == "virtio-scsi-single"))) {
-            parts.append (",iothread=1");
-        }
-        return parts.str;
-    }
-
-    public string nic_value () {
-        var value = "%s,bridge=%s".printf (nic_model, bridge);
-        if (firewall) {
-            value += ",firewall=1";
-        }
-        if (vlan > 0) {
-            value += ",tag=%d".printf (vlan);
-        }
-        return value;
+        return null;
     }
 
     public FormData to_form () {
@@ -474,21 +583,35 @@ public class VmSpec : Object {
             data.add ("tpmstate0", "%s:1,version=v2.0".printf (tpm_storage));
         }
         data.add ("scsihw", scsihw);
+        if (vga != "") {
+            data.add ("vga", vga);
+        }
         if (agent) {
             data.add ("agent", "1");
         }
         string[] boot = {};
-        if (disk_storage != "") {
-            data.add (disk_key, disk_value ());
-            boot += disk_key;
+        foreach (var disk in disks.data) {
+            if (disk.storage == "") {
+                continue;
+            }
+            data.add (disk.key, disk.value (scsihw));
+            if (boot.length == 0) {
+                // The first disk boots; the rest are data.
+                boot += disk.key;
+            }
         }
-        // The installer CD sits on ide2, where the web UI puts it.
         if (physical_cd) {
             data.add ("ide2", "cdrom,media=cdrom");
             boot += "ide2";
         } else if (iso != null && iso != "") {
             data.add ("ide2", "%s,media=cdrom".printf (iso));
             boot += "ide2";
+        }
+        if (virtio_iso != null && virtio_iso != "") {
+            var slot = virtio_slot ();
+            if (slot != null) {
+                data.add (slot, "%s,media=cdrom".printf (virtio_iso));
+            }
         }
         data.add_int ("sockets", sockets);
         data.add_int ("cores", cores);
@@ -497,8 +620,8 @@ public class VmSpec : Object {
         if (balloon_min_mib >= 0) {
             data.add_int ("balloon", balloon_min_mib);
         }
-        if (bridge != "") {
-            data.add ("net0", nic_value ());
+        if (nic != null && nic.bridge != "") {
+            data.add ("net0", nic.vm_value ());
             boot += "net0";
         }
         if (boot.length > 0) {
@@ -535,13 +658,11 @@ public class CtSpec : Object {
     public int cores = 1;
     public int64 memory_mib = 512;
     public int64 swap_mib = 512;
-    public string bridge = "vmbr0";
+    public NicSpec? nic = new NicSpec ();
     public string ipv4 = "dhcp";        // "dhcp", "" (none), or CIDR
     public string gateway4 = "";
     public string ipv6 = "";            // "dhcp", "auto", "", or CIDR
     public string gateway6 = "";
-    public int vlan = -1;
-    public bool firewall = true;
     public string dns_domain = "";
     public string dns_servers = "";
     public bool onboot = false;
@@ -550,7 +671,11 @@ public class CtSpec : Object {
     public string? pool = null;
 
     public string nic_value () {
-        var value = "name=eth0,bridge=%s".printf (bridge);
+        var value = "name=eth0";
+        if (nic.mac != "") {
+            value += ",hwaddr=%s".printf (nic.mac);
+        }
+        value += ",bridge=%s".printf (nic.bridge);
         if (ipv4 != "") {
             value += ",ip=%s".printf (ipv4);
             if (ipv4 != "dhcp" && gateway4 != "") {
@@ -563,13 +688,7 @@ public class CtSpec : Object {
                 value += ",gw6=%s".printf (gateway6);
             }
         }
-        if (firewall) {
-            value += ",firewall=1";
-        }
-        if (vlan > 0) {
-            value += ",tag=%d".printf (vlan);
-        }
-        return value;
+        return value + nic.extras (false);
     }
 
     public FormData to_form () {
@@ -593,7 +712,7 @@ public class CtSpec : Object {
         data.add_int ("cores", cores);
         data.add_int ("memory", memory_mib);
         data.add_int ("swap", swap_mib);
-        if (bridge != "") {
+        if (nic != null && nic.bridge != "") {
             data.add ("net0", nic_value ());
         }
         if (dns_domain.strip () != "") {

@@ -11,7 +11,6 @@ public class DatacenterWindow : Gtk.Window {
     private Gtk.Label status;
 
     private SimpleList jobs;
-    private Gtk.Label uncovered;
     private SimpleList pools;
     private SimpleList members;
     private SimpleList ha;
@@ -134,24 +133,14 @@ public class DatacenterWindow : Gtk.Window {
         jobs = new SimpleList ({ "Enabled", "Schedule", "Node", "Storage", "Selection", "Mode", "Next run", "Comment" },
                                7, 2);
         jobs.view.row_activated.connect (() => edit_job ());
-        uncovered = new Gtk.Label (null);
-        uncovered.xalign = 0;
-        uncovered.wrap = true;
         var actions = row ({ button ("Add...", () => edit_job (true)), button ("Edit...", () => edit_job ()) },
                            { button ("Remove", remove_job, true) });
-        return column ({ jobs, actions, uncovered }, 0);
+        return column ({ jobs, actions }, 0);
     }
 
     private void load_jobs () {
         JsonValue[] rows = {};
-        JsonValue[] missing = {};
-        Background.run ("backup-jobs", () => {
-            rows = api.backup_jobs ();
-            try {
-                missing = api.not_backed_up ();
-            } catch (ApiError e) {
-            }
-        }, (problem) => {
+        jobs.fetch ("backup-jobs", () => { rows = api.backup_jobs (); }, (problem) => {
             jobs.store.clear ();
             if (problem != null) {
                 say (problem, true);
@@ -172,15 +161,6 @@ public class DatacenterWindow : Gtk.Window {
                                job.get_str ("storage"), selection, job.get_str ("mode", "snapshot"),
                                next > 0 ? Dialogs.timestamp (next) : "", job.get_str ("comment"),
                                job.get_str ("id"), job.write () });
-            }
-            if (missing.length == 0) {
-                uncovered.label = "Every guest is covered by a backup job.";
-            } else {
-                string[] names = {};
-                foreach (var guest in missing) {
-                    names += "%lld %s".printf (guest.get_int ("vmid"), guest.get_str ("name"));
-                }
-                uncovered.label = "Not covered by any job: %s".printf (string.joinv (", ", names));
             }
         });
     }
@@ -279,7 +259,7 @@ public class DatacenterWindow : Gtk.Window {
 
     private void load_pools () {
         JsonValue[] rows = {};
-        Background.run ("pools", () => { rows = api.pool_list (); }, (problem) => {
+        pools.fetch ("pools", () => { rows = api.pool_list (); }, (problem) => {
             pools.store.clear ();
             members.store.clear ();
             if (problem != null) {
@@ -299,7 +279,7 @@ public class DatacenterWindow : Gtk.Window {
             return;
         }
         JsonValue? info = null;
-        Background.run ("pool-members", () => { info = api.pool_members (pool); }, (problem) => {
+        members.fetch ("pool-members", () => { info = api.pool_members (pool); }, (problem) => {
             if (problem != null || pool != pools.selected ()) {
                 return;
             }
@@ -378,7 +358,7 @@ public class DatacenterWindow : Gtk.Window {
     private void load_ha () {
         JsonValue[] rows = {};
         JsonValue[] states = {};
-        Background.run ("ha", () => {
+        ha.fetch ("ha", () => {
             rows = api.ha_resources ();
             try {
                 states = api.ha_status ();
@@ -617,7 +597,7 @@ public class DatacenterWindow : Gtk.Window {
 
     private void load_log () {
         JsonValue[] rows = {};
-        Background.run ("cluster-log", () => { rows = api.cluster_log (300); }, (problem) => {
+        log.fetch ("cluster-log", () => { rows = api.cluster_log (300); }, (problem) => {
             log.store.clear ();
             if (problem != null) {
                 return;

@@ -100,10 +100,26 @@ void test_vm_form_matches_what_the_web_ui_sends () {
     spec.bios = "ovmf";
     spec.efi_storage = "local-lvm";
     spec.tpm_storage = "local-lvm";
-    spec.disk_storage = "local-lvm";
-    spec.disk_gib = 64;
-    spec.disk_ssd = true;
-    spec.vlan = 20;
+    var disk = new DiskSpec ();
+    disk.storage = "local-lvm";
+    disk.gib = 64;
+    disk.ssd = true;
+    disk.discard = true;
+    spec.disks.add (disk);
+    var data = new DiskSpec ();
+    data.bus = "virtio";
+    data.index = 1;
+    data.storage = "nas";
+    data.gib = 500;
+    data.format = "qcow2";
+    data.backup = false;
+    data.ssd = true;
+    spec.disks.add (data);
+    spec.virtio_iso = "local:iso/virtio-win.iso";
+    spec.vga = "qxl";
+    spec.nic.vlan = 20;
+    spec.nic.mac = "BC:24:11:00:00:01";
+    spec.nic.disconnected = true;
     spec.tags = "Prod, web";
     spec.start = true;
     var form = spec.to_form ().encode ();
@@ -111,8 +127,13 @@ void test_vm_form_matches_what_the_web_ui_sends () {
     assert ("efidisk0=local-lvm%3A1%2Cefitype%3D4m%2Cpre-enrolled-keys%3D1" in form);
     assert ("tpmstate0=local-lvm%3A1%2Cversion%3Dv2.0" in form);
     assert ("scsi0=local-lvm%3A64%2Cdiscard%3Don%2Cssd%3D1%2Ciothread%3D1" in form);
+    // ssd= means nothing on VirtIO Block and is left out.
+    assert ("virtio1=nas%3A500%2Cformat%3Dqcow2%2Ciothread%3D1%2Cbackup%3D0" in form);
+    // The driver CD takes the first IDE slot the installer CD (ide2) leaves.
+    assert ("ide0=local%3Aiso%2Fvirtio-win.iso%2Cmedia%3Dcdrom" in form);
+    assert ("vga=qxl" in form);
     assert ("ide2=local%3Aiso%2Fwin11.iso%2Cmedia%3Dcdrom" in form);
-    assert ("net0=virtio%2Cbridge%3Dvmbr0%2Cfirewall%3D1%2Ctag%3D20" in form);
+    assert ("net0=virtio%3DBC%3A24%3A11%3A00%3A00%3A01%2Cbridge%3Dvmbr0%2Cfirewall%3D1%2Clink_down%3D1%2Ctag%3D20" in form);
     assert ("boot=order%3Dscsi0%3Bide2%3Bnet0" in form);
     assert ("tags=prod%3Bweb" in form);
     assert ("start=1" in form);
@@ -120,7 +141,7 @@ void test_vm_form_matches_what_the_web_ui_sends () {
     // No disk storage and no network: nothing to boot but the CD.
     var bare = new VmSpec ();
     bare.vmid = 124;
-    bare.bridge = "";
+    bare.nic = null;
     bare.iso = "local:iso/x.iso";
     var bare_form = bare.to_form ().encode ();
     assert (!("scsi0" in bare_form));

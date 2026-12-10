@@ -179,6 +179,7 @@ public class ProxmoxApi : Object {
         try {
             return JsonValue.parse_bytes (response.body);
         } catch (JsonError e) {
+            warning ("%s %s: unreadable JSON: %s", method, path, e.message);
             throw Fail.failed ("server returned malformed JSON");
         }
     }
@@ -720,6 +721,46 @@ public class ProxmoxApi : Object {
             sorted[j + 1] = current;
         }
         return sorted;
+    }
+
+    /* What a guest NIC can attach to, as rows with iface, active and
+     * comments, sorted by name: the node's bridges, then SDN vnets. */
+    public JsonValue[] bridge_rows (string node) throws ApiError {
+        var seen = new GenericSet<string> (str_hash, str_equal);
+        JsonValue[] rows = {};
+        foreach (var row in rows_of (get ("/nodes/%s/network".printf (node)))) {
+            var name = row.get_str ("iface");
+            if (row.get_str ("type") in BRIDGE_TYPES && name != "" && !seen.contains (name)) {
+                seen.add (name);
+                rows += row;
+            }
+        }
+        try {
+            foreach (var vnet in rows_of (get ("/cluster/sdn/vnets"))) {
+                var name = vnet.get_str ("vnet");
+                if (name != "" && !seen.contains (name)) {
+                    seen.add (name);
+                    var row = JsonValue.new_object ();
+                    row.set ("iface", JsonValue.from_string (name));
+                    row.set ("active", JsonValue.from_int (1));
+                    var alias = vnet.get_str ("alias");
+                    row.set ("comments", JsonValue.from_string (alias != "" ? "SDN: %s".printf (alias) : "SDN vnet"));
+                    rows += row;
+                }
+            }
+        } catch (ApiError e) {
+            debug ("no SDN vnets listed: %s", e.message);
+        }
+        for (int i = 1; i < rows.length; i++) {
+            var current = rows[i];
+            int j = i - 1;
+            while (j >= 0 && strcmp (rows[j].get_str ("iface"), current.get_str ("iface")) > 0) {
+                rows[j + 1] = rows[j];
+                j--;
+            }
+            rows[j + 1] = current;
+        }
+        return rows;
     }
 
     // -- guest agent ---------------------------------------------------
@@ -1444,11 +1485,6 @@ public class ProxmoxApi : Object {
 
     public JsonValue? delete_backup_job (string id) throws ApiError {
         return delete ("/cluster/backup/%s".printf (quote_path (id)));
-    }
-
-    /* Guests no backup job covers. */
-    public JsonValue[] not_backed_up () throws ApiError {
-        return rows_of (get ("/cluster/backup-info/not-backed-up"));
     }
 
     public JsonValue[] pool_list () throws ApiError {

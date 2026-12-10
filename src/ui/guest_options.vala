@@ -581,7 +581,7 @@ public class ContainerNicDialog : Gtk.Dialog {
         bridge = new BridgePicker (api);
         bridge.load (node);
         var current_bridge = Devices.get_pair (pairs, "bridge", "vmbr0");
-        ((Gtk.Entry) bridge.get_child ()).text = current_bridge;
+        bridge.bridge = current_bridge;
         grid.add_row ("Bridge", bridge);
         vlan_entry = entry (grid, "VLAN tag", Devices.get_pair (pairs, "tag", ""), "none");
 

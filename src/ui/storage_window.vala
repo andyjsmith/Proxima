@@ -18,6 +18,10 @@ public class StorageWindow : Gtk.Window {
     private ProxmoxApi api;
     private string node;
     private Gtk.Label status;
+    private Busy storage_busy;
+    private Busy volume_busy;
+    private Busy disk_busy;
+    private Busy pool_busy;
 
     // -- content
     private Gtk.ListStore storages;          // id, type, usage text, fraction, content, active, tooltip
@@ -205,12 +209,14 @@ public class StorageWindow : Gtk.Window {
         top.pack_start (Dialogs.key_label ("Show"), false, false, 0);
         top.pack_start (content_combo, false, false, 0);
         right.pack_start (top, false, false, 0);
-        right.pack_start (scrolled (volume_view), true, true, 0);
+        volume_busy = new Busy (scrolled (volume_view));
+        right.pack_start (volume_busy, true, true, 0);
         right.pack_start (progress_row, false, false, 0);
         right.pack_start (actions, false, false, 0);
 
         var paned = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
-        var left = scrolled (storage_view);
+        storage_busy = new Busy (scrolled (storage_view));
+        var left = storage_busy;
         left.width_request = 300;
         paned.pack1 (left, false, false);
         paned.pack2 (right, true, false);
@@ -232,7 +238,7 @@ public class StorageWindow : Gtk.Window {
     private void load_storages () {
         var keep = selected_storage ();
         JsonValue[] rows = {};
-        Background.run ("storage-status", () => { rows = api.node_storage_status (node); }, (problem) => {
+        storage_busy.fetch ("storage-status", () => { rows = api.node_storage_status (node); }, (problem) => {
             if (problem != null) {
                 say ("Could not list storage: %s".printf (problem));
                 return;
@@ -319,7 +325,7 @@ public class StorageWindow : Gtk.Window {
             return;
         }
         JsonValue[] rows = {};
-        Background.run ("content", () => { rows = api.storage_content (node, storage, content); }, (problem) => {
+        volume_busy.fetch ("content", () => { rows = api.storage_content (node, storage, content); }, (problem) => {
             if (storage != selected_storage () || content != content_type) {
                 return;
             }
@@ -640,14 +646,15 @@ public class StorageWindow : Gtk.Window {
 
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
         box.border_width = 8;
-        box.pack_start (scrolled (disk_view), true, true, 0);
+        disk_busy = new Busy (scrolled (disk_view));
+        box.pack_start (disk_busy, true, true, 0);
         box.pack_start (actions, false, false, 0);
         return box;
     }
 
     private void load_disks () {
         JsonValue[] rows = {};
-        Background.run ("disks", () => { rows = api.node_disks (node); }, (problem) => {
+        disk_busy.fetch ("disks", () => { rows = api.node_disks (node); }, (problem) => {
             disks.clear ();
             if (problem != null) {
                 say ("Could not list disks: %s".printf (problem));
@@ -781,7 +788,8 @@ public class StorageWindow : Gtk.Window {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
         box.border_width = 8;
         box.pack_start (top, false, false, 0);
-        box.pack_start (scrolled (pool_view), true, true, 0);
+        pool_busy = new Busy (scrolled (pool_view));
+        box.pack_start (pool_busy, true, true, 0);
         box.pack_start (actions, false, false, 0);
         return box;
     }
@@ -789,7 +797,7 @@ public class StorageWindow : Gtk.Window {
     private void load_pools () {
         var kind = pool_kind.active_id ?? "zfs";
         JsonValue[] rows = {};
-        Background.run ("pools", () => { rows = api.node_disk_pools (node, kind); }, (problem) => {
+        pool_busy.fetch ("pools", () => { rows = api.node_disk_pools (node, kind); }, (problem) => {
             if (kind != pool_kind.active_id) {
                 return;
             }
@@ -1010,6 +1018,7 @@ public class DownloadUrlDialog : Gtk.Dialog {
 
 /* The templates Proxmox publishes (pveam's index). */
 public class ApplianceDialog : Gtk.Dialog {
+    private Busy busy;
     private Gtk.ListStore store;          // template, section, os, version, description
     private Gtk.TreeModelFilter filter;
     private Gtk.TreeView view;
@@ -1059,12 +1068,13 @@ public class ApplianceDialog : Gtk.Dialog {
         box.spacing = 6;
         box.border_width = 8;
         box.pack_start (search, false, false, 0);
-        box.pack_start (scroll, true, true, 0);
+        busy = new Busy (scroll);
+        box.pack_start (busy, true, true, 0);
         Theme.decorate (this);
         show_all ();
 
         JsonValue[] rows = {};
-        Background.run ("aplinfo", () => { rows = api.appliance_templates (node); }, (problem) => {
+        busy.fetch ("aplinfo", () => { rows = api.appliance_templates (node); }, (problem) => {
             if (problem != null) {
                 Dialogs.error (this, "Could not list templates", problem);
                 return;

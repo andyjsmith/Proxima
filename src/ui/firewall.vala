@@ -5,6 +5,7 @@
 namespace Proxima {
 
 public class FirewallDialog : Gtk.Dialog {
+    private Busy busy;
     private ProxmoxApi api;
     private Guest guest;
     private Gtk.ListStore rules;    // pos, on, type, action, macro, iface, source, dest, proto, dport, sport, comment, raw-json
@@ -114,7 +115,8 @@ public class FirewallDialog : Gtk.Dialog {
         scroll.add (view);
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
         box.border_width = 8;
-        box.pack_start (scroll, true, true, 0);
+        busy = new Busy (scroll);
+        box.pack_start (busy, true, true, 0);
         box.pack_start (actions, false, false, 0);
         return box;
     }
@@ -174,7 +176,7 @@ public class FirewallDialog : Gtk.Dialog {
     private void load () {
         JsonValue[] fresh = {};
         JsonValue? opts = null;
-        Background.run ("firewall", () => {
+        busy.fetch ("firewall", () => {
             fresh = api.firewall_rules (guest.node, guest.vmid, guest.kind);
             opts = api.firewall_options (guest.node, guest.vmid, guest.kind);
         }, (problem) => {

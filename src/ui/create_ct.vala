@@ -5,11 +5,8 @@
 
 namespace Proxima {
 
-public class CreateCtDialog : Gtk.Dialog {
+public class CreateCtDialog : Wizard {
     private ProxmoxApi api;
-    private Gtk.Widget create_button;
-    private Gtk.Label message;
-    private Gtk.Stack stack;
 
     private NodePicker node_picker;
     private Gtk.Entry vmid_entry;
@@ -33,63 +30,35 @@ public class CreateCtDialog : Gtk.Dialog {
     private Gtk.SpinButton memory_spin;
     private Gtk.SpinButton swap_spin;
 
-    private BridgePicker bridge_picker;
+    private NicForm nic;
     private Gtk.ComboBoxText ipv4_mode;
     private Gtk.Entry ipv4_entry;
     private Gtk.Entry gw4_entry;
     private Gtk.ComboBoxText ipv6_mode;
     private Gtk.Entry ipv6_entry;
     private Gtk.Entry gw6_entry;
-    private Gtk.SpinButton vlan_spin;
-    private Gtk.CheckButton firewall_check;
     private Gtk.Entry domain_entry;
     private Gtk.Entry dns_entry;
 
-    private Gtk.Label summary;
+    private ParameterList parameters;
     private Gtk.CheckButton start_check;
 
     public CreateCtDialog (Gtk.Window? parent, ProxmoxApi api, string node) {
-        Object (title: "Create Container", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Create: LXC Container", transient_for: parent, modal: true, use_header_bar: 0);
         this.api = api;
-        set_default_size (680, 520);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        create_button = add_button ("Create", Gtk.ResponseType.OK);
-        create_button.get_style_context ().add_class ("suggested-action");
-
-        stack = new Gtk.Stack ();
-        var sidebar = new Gtk.StackSidebar ();
-        sidebar.stack = stack;
-        sidebar.width_request = 130;
-        var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
-        box.pack_start (sidebar, false, false, 0);
-        box.pack_start (new Gtk.Separator (Gtk.Orientation.VERTICAL), false, false, 0);
-        box.pack_start (stack, true, true, 0);
-
+        build (720, 540);
         node_picker = new NodePicker (api, node);
-        stack.add_titled (general_page (), "general", "General");
-        stack.add_titled (template_page (), "template", "Template");
-        stack.add_titled (disk_page (), "disk", "Disk");
-        stack.add_titled (resources_page (), "resources", "CPU and Memory");
-        stack.add_titled (network_page (), "network", "Network");
-        stack.add_titled (dns_page (), "dns", "DNS");
-        stack.add_titled (confirm_page (), "confirm", "Confirm");
-        stack.notify["visible-child-name"].connect (() => {
-            if (stack.visible_child_name == "confirm") {
-                summary.label = describe ();
-            }
-        });
-
-        var content = get_content_area ();
-        content.pack_start (box, true, true, 0);
-        message = new Gtk.Label (null);
-        message.xalign = 0;
-        message.wrap = true;
-        message.margin = 8;
-        content.pack_start (message, false, false, 0);
-
+        add_page ("general", "General", general_page ());
+        add_page ("template", "Template", template_page ());
+        add_page ("disks", "Disks", disk_page ());
+        add_page ("cpu", "CPU", cpu_page ());
+        add_page ("memory", "Memory", memory_page ());
+        add_page ("network", "Network", network_page ());
+        add_page ("dns", "DNS", dns_page ());
+        add_page ("confirm", "Confirm", confirm_page ());
         node_picker.changed.connect (load_for_node);
         Theme.decorate (this);
-        show_all ();
+        start ();
         sync ();
         load_for_node ();
         load_nextid ();
@@ -173,10 +142,16 @@ public class CreateCtDialog : Gtk.Dialog {
         return grid;
     }
 
-    private Gtk.Widget resources_page () {
+    private Gtk.Widget cpu_page () {
         var grid = new FormGrid ();
         cores_spin = Forms.spin (1, 512, 1, 1);
         grid.add_row ("Cores", cores_spin);
+        grid.add_note ("CPU limit and units can be set afterwards from Options.");
+        return grid;
+    }
+
+    private Gtk.Widget memory_page () {
+        var grid = new FormGrid ();
         memory_spin = Forms.spin (16, 4 * 1024 * 1024, 256, 512);
         grid.add_row ("Memory (MiB)", memory_spin);
         swap_spin = Forms.spin (0, 4 * 1024 * 1024, 256, 512);
@@ -186,13 +161,8 @@ public class CreateCtDialog : Gtk.Dialog {
 
     private Gtk.Widget network_page () {
         var grid = new FormGrid ();
-        bridge_picker = new BridgePicker (api);
-        grid.add_row ("Bridge", bridge_picker, "Empty for no network device");
-        vlan_spin = Forms.spin (0, 4094, 1, 0);
-        grid.add_row ("VLAN tag", vlan_spin, "0 for none");
-        firewall_check = new Gtk.CheckButton.with_label ("Firewall");
-        firewall_check.active = true;
-        grid.add_wide (firewall_check);
+        nic = new NicForm (api, grid, false);
+        nic.changed.connect (refresh);
         grid.add_heading ("IPv4");
         ipv4_mode = Forms.choices ({ { "dhcp", "DHCP" }, { "static", "Static" }, { "", "None" } }, "dhcp");
         ipv4_mode.changed.connect (sync);
@@ -233,15 +203,13 @@ public class CreateCtDialog : Gtk.Dialog {
     }
 
     private Gtk.Widget confirm_page () {
-        var grid = new FormGrid ();
-        summary = new Gtk.Label (null);
-        summary.xalign = 0;
-        summary.selectable = true;
-        summary.get_style_context ().add_class ("monospace");
-        grid.add_wide (summary);
-        start_check = new Gtk.CheckButton.with_label ("Start after it is created");
-        grid.add_wide (start_check);
-        return grid;
+        var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
+        box.border_width = 12;
+        parameters = new ParameterList ();
+        box.pack_start (parameters, true, true, 0);
+        start_check = new Gtk.CheckButton.with_label ("Start after created");
+        box.pack_start (start_check, false, false, 0);
+        return box;
     }
 
     private void load_key_file () {
@@ -265,9 +233,12 @@ public class CreateCtDialog : Gtk.Dialog {
 
     private void load_for_node () {
         var node = node_picker.node;
+        if (node == "") {
+            return;
+        }
         template_storage.load (node, "local");
         root_storage.load (node);
-        bridge_picker.load (node);
+        nic.bridge.load (node);
     }
 
     private void load_nextid () {
@@ -296,38 +267,66 @@ public class CreateCtDialog : Gtk.Dialog {
         var v6 = ipv6_mode.active_id == "static";
         ipv6_entry.sensitive = v6;
         gw6_entry.sensitive = v6;
-        validate ();
+        refresh ();
     }
 
-    private bool validate () {
-        var problem = "";
-        var vmid = vmid_entry.text.strip ();
-        var hostname = hostname_entry.text.strip ();
-        if (vmid != "" && !Forms.digits (vmid)) {
-            problem = "The CT ID must be a number.";
-        } else if (vmid != "" && int64.parse (vmid) < 100) {
-            problem = "Proxmox reserves IDs below 100.";
-        } else if (hostname != "" && !valid_guest_name (hostname)) {
-            problem = "Hostnames may hold letters, digits, hyphens and dots.";
-        } else if (password_entry.text != confirm_entry.text) {
-            problem = "The passwords do not match.";
-        } else if (password_entry.text != "" && password_entry.text.length < 5) {
-            problem = "Proxmox wants a password of at least 5 characters.";
-        } else if (ipv4_mode.active_id == "static" && !GuestConfig.valid_cidr (ipv4_entry.text.strip (), false)) {
-            problem = "The IPv4 address needs a prefix length, such as 192.168.1.20/24.";
-        } else if (ipv4_mode.active_id == "static" && gw4_entry.text.strip () != ""
-                   && !GuestConfig.valid_ip (gw4_entry.text.strip (), false)) {
-            problem = "The IPv4 gateway is not an address.";
-        } else if (ipv6_mode.active_id == "static" && !GuestConfig.valid_cidr (ipv6_entry.text.strip (), true)) {
-            problem = "The IPv6 address needs a prefix length, such as 2001:db8::20/64.";
-        } else if (template_picker.volume == "") {
-            problem = "Choose a template. A storage with none needs one downloaded first.";
-        } else if (password_entry.text == "" && keys_view.buffer.text.strip () == "") {
-            problem = "Set a root password or an SSH key, or there is no way to log in.";
+    protected override string? page_problem (string page) {
+        switch (page) {
+        case "general":
+            var vmid = vmid_entry.text.strip ();
+            var hostname = hostname_entry.text.strip ();
+            if (vmid == "") {
+                return "Enter a CT ID.";
+            }
+            if (!Forms.digits (vmid)) {
+                return "The CT ID must be a number.";
+            }
+            if (int64.parse (vmid) < 100) {
+                return "Proxmox reserves IDs below 100.";
+            }
+            if (hostname != "" && !valid_guest_name (hostname)) {
+                return "Hostnames may hold letters, digits, hyphens and dots.";
+            }
+            if (password_entry.text != confirm_entry.text) {
+                return "The passwords do not match.";
+            }
+            if (password_entry.text != "" && password_entry.text.length < 5) {
+                return "Proxmox wants a password of at least 5 characters.";
+            }
+            if (password_entry.text == "" && keys_view.buffer.text.strip () == "") {
+                return "Set a root password or an SSH key, or there is no way to log in.";
+            }
+            foreach (var tag in GuestConfig.normalise_tags (tags_entry.text).split (";")) {
+                if (tag != "" && !GuestConfig.valid_tag (tag)) {
+                    return "'%s' is not a valid tag.".printf (tag);
+                }
+            }
+            return null;
+        case "template":
+            return template_picker.volume == "" ? "Choose a template. A storage with none needs one downloaded first." : null;
+        case "disks":
+            return root_storage.storage == "" ? "Choose a storage for the root disk." : null;
+        case "network":
+            if (ipv4_mode.active_id == "static" && !GuestConfig.valid_cidr (ipv4_entry.text.strip (), false)) {
+                return "The IPv4 address needs a prefix length, such as 192.168.1.20/24.";
+            }
+            if (ipv4_mode.active_id == "static" && gw4_entry.text.strip () != ""
+                && !GuestConfig.valid_ip (gw4_entry.text.strip (), false)) {
+                return "The IPv4 gateway is not an address.";
+            }
+            if (ipv6_mode.active_id == "static" && !GuestConfig.valid_cidr (ipv6_entry.text.strip (), true)) {
+                return "The IPv6 address needs a prefix length, such as 2001:db8::20/64.";
+            }
+            return nic.problem ();
+        default:
+            return null;
         }
-        Forms.say (message, problem);
-        create_button.sensitive = problem == "" && vmid != "";
-        return problem == "";
+    }
+
+    protected override void entering (string page) {
+        if (page == "confirm") {
+            parameters.show_form (spec ().to_form (), { "password" });
+        }
     }
 
     public string node { owned get { return node_picker.node; } }
@@ -349,35 +348,17 @@ public class CreateCtDialog : Gtk.Dialog {
         spec.cores = (int) cores_spin.value;
         spec.memory_mib = (int64) memory_spin.value;
         spec.swap_mib = (int64) swap_spin.value;
-        spec.bridge = bridge_picker.bridge;
+        spec.nic = nic.spec ();
         var v4 = ipv4_mode.active_id ?? "";
         spec.ipv4 = v4 == "static" ? ipv4_entry.text.strip () : v4;
         spec.gateway4 = gw4_entry.text.strip ();
         var v6 = ipv6_mode.active_id ?? "";
         spec.ipv6 = v6 == "static" ? ipv6_entry.text.strip () : v6;
         spec.gateway6 = gw6_entry.text.strip ();
-        spec.vlan = (int) vlan_spin.value;
-        spec.firewall = firewall_check.active;
         spec.dns_domain = domain_entry.text;
         spec.dns_servers = dns_entry.text;
         spec.start = start_check.active;
         return spec;
-    }
-
-    private string describe () {
-        var spec = spec ();
-        var lines = new StringBuilder ();
-        lines.append_printf ("Node        %s\n", node);
-        lines.append_printf ("CT ID       %lld\n", spec.vmid);
-        lines.append_printf ("Hostname    %s\n", spec.hostname != "" ? spec.hostname : "(none)");
-        lines.append_printf ("Template    %s\n", GuestConfig.volume_name (spec.template));
-        lines.append_printf ("Type        %s%s\n", spec.unprivileged ? "unprivileged" : "privileged",
-                             spec.nesting ? ", nesting" : "");
-        lines.append_printf ("Root disk   %d GiB on %s\n", spec.disk_gib, spec.storage);
-        lines.append_printf ("CPU         %d core%s\n", spec.cores, spec.cores == 1 ? "" : "s");
-        lines.append_printf ("Memory      %lld MiB, swap %lld MiB\n", spec.memory_mib, spec.swap_mib);
-        lines.append_printf ("Network     %s\n", spec.bridge != "" ? spec.nic_value () : "none");
-        return lines.str;
     }
 }
 

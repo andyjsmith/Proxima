@@ -76,6 +76,20 @@ void test_deep_nesting_is_refused () {
     }
 }
 
+void test_invalid_utf8_is_replaced () {
+    // A journal line with a stray Latin-1 byte, as journald can hand over.
+    uint8[] raw = { '[', '"', 'o', 'k', '"', ',', '"', 'c', 'a', 'f', 0xe9, '"', ']' };
+    try {
+        var value = JsonValue.parse_bytes (new Bytes (raw));
+        var items = value.string_items ();
+        assert (items.length == 2);
+        assert (items[0] == "ok");
+        assert (items[1] == "caf�");
+    } catch (JsonError e) {
+        assert_not_reached ();
+    }
+}
+
 int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/json/writes-like-1x", test_writes_like_1x);
@@ -84,5 +98,6 @@ int main (string[] args) {
     Test.add_func ("/json/rejects-malformed-input", test_rejects_malformed_input);
     Test.add_func ("/json/unicode-round-trip", test_unicode_round_trip);
     Test.add_func ("/json/deep-nesting-is-refused", test_deep_nesting_is_refused);
+    Test.add_func ("/json/invalid-utf8-is-replaced", test_invalid_utf8_is_replaced);
     return Test.run ();
 }

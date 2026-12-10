@@ -358,6 +358,16 @@ public class FormData : Object {
         return names.length == 0;
     }
 
+    public uint length { get { return names.length; } }
+
+    public string name_at (uint index) {
+        return names[index];
+    }
+
+    public string value_at (uint index) {
+        return values[index];
+    }
+
     public string encode () {
         var buf = new StringBuilder ();
         for (uint i = 0; i < names.length; i++) {

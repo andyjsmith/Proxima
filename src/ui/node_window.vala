@@ -5,7 +5,7 @@
 namespace Proxima {
 
 /* A scrolled list with columns of text, the shape most pages here take. */
-public class SimpleList : Gtk.ScrolledWindow {
+public class SimpleList : Busy {
     public Gtk.ListStore store;
     public Gtk.TreeView view;
 
@@ -25,8 +25,10 @@ public class SimpleList : Gtk.ScrolledWindow {
             column.expand = i == expand;
             view.append_column (column);
         }
-        shadow_type = Gtk.ShadowType.IN;
-        add (view);
+        var scroll = new Gtk.ScrolledWindow (null, null);
+        scroll.shadow_type = Gtk.ShadowType.IN;
+        scroll.add (view);
+        add (scroll);
     }
 
     public void append (string[] values) {
@@ -182,7 +184,7 @@ public class NodeWindow : Gtk.Window {
 
     private void load_services () {
         JsonValue[] rows = {};
-        Background.run ("services", () => { rows = api.node_services (node); }, (problem) => {
+        services.fetch ("services", () => { rows = api.node_services (node); }, (problem) => {
             services.store.clear ();
             if (problem != null) {
                 say (problem, true);
@@ -277,7 +279,7 @@ public class NodeWindow : Gtk.Window {
 
     private void load_network () {
         JsonValue[] rows = {};
-        Background.run ("network", () => { rows = api.node_network (node); }, (problem) => {
+        interfaces.fetch ("network", () => { rows = api.node_network (node); }, (problem) => {
             interfaces.store.clear ();
             if (problem != null) {
                 say (problem, true);
@@ -399,7 +401,7 @@ public class NodeWindow : Gtk.Window {
     private void load_updates () {
         JsonValue[] rows = {};
         JsonValue? repos = null;
-        Background.run ("apt", () => {
+        updates.fetch ("apt", () => {
             rows = api.apt_updates (node);
             try {
                 repos = api.apt_repositories (node);
@@ -499,9 +501,10 @@ public class NodeWindow : Gtk.Window {
 
     private void load_journal (int lines = 500) {
         string[] text = {};
+        journal_view.buffer.text = "Loading the journal...";
         Background.run ("journal", () => { text = api.journal (node, lines); }, (problem) => {
             if (problem != null) {
-                say (problem, true);
+                journal_view.buffer.text = "Could not read the journal: %s".printf (problem);
                 return;
             }
             journal_view.buffer.text = string.joinv ("\n", text);

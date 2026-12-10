@@ -155,6 +155,7 @@ public class RestoreDialog : Gtk.Dialog {
 
 /* One guest's backups, across every backup storage its node sees. */
 public class GuestBackupsDialog : Gtk.Dialog {
+    private Busy busy;
     private MainWindow main;
     private ProxmoxApi api;
     private Guest guest;
@@ -208,7 +209,8 @@ public class GuestBackupsDialog : Gtk.Dialog {
         var box = get_content_area ();
         box.spacing = 6;
         box.border_width = 8;
-        box.pack_start (scroll, true, true, 0);
+        busy = new Busy (scroll);
+        box.pack_start (busy, true, true, 0);
         box.pack_start (actions, false, false, 0);
         box.pack_start (status, false, false, 0);
         Theme.decorate (this);
@@ -220,7 +222,7 @@ public class GuestBackupsDialog : Gtk.Dialog {
         status.label = "Looking through the backup storages...";
         JsonValue[] found = {};
         string[] origins = {};
-        Background.run ("guest-backups", () => {
+        busy.fetch ("guest-backups", () => {
             foreach (var row in api.node_storages (guest.node, "backup")) {
                 var id = row.get_str ("storage");
                 try {

@@ -6,6 +6,7 @@
 namespace Proxima {
 
 public class StorageConfigDialog : Gtk.Dialog {
+    private Busy busy;
     private ProxmoxApi api;
     private string node;
     private Gtk.ListStore store;     // id, type label, content, where, shared, enabled, type, nodes
@@ -67,7 +68,8 @@ public class StorageConfigDialog : Gtk.Dialog {
         var box = get_content_area ();
         box.spacing = 6;
         box.border_width = 8;
-        box.pack_start (scroll, true, true, 0);
+        busy = new Busy (scroll);
+        box.pack_start (busy, true, true, 0);
         box.pack_start (actions, false, false, 0);
         box.pack_start (status, false, false, 0);
         Theme.decorate (this);
@@ -77,7 +79,7 @@ public class StorageConfigDialog : Gtk.Dialog {
 
     private void load () {
         JsonValue[] rows = {};
-        Background.run ("storage-config", () => { rows = api.storage_definitions (); }, (problem) => {
+        busy.fetch ("storage-config", () => { rows = api.storage_definitions (); }, (problem) => {
             store.clear ();
             if (problem != null) {
                 Forms.say (status, problem);
