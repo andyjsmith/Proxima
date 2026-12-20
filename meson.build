@@ -162,9 +162,51 @@ if is_windows
   # Dark titlebars, and ShellExecute for opening folders.
   ui_deps += [cc.find_library('dwmapi'), cc.find_library('shell32')]
 endif
+capture_sources = []
+capture_args = []
+capture_deps = []
 if host_machine.system() == 'darwin'
   ui_vala_args += ['--define=DARWIN']
+  # Holding the pointer in a console. Part of macOS itself.
+  capture_deps += dependency('appleframeworks', modules: ['ApplicationServices'])
+elif not is_windows
+  # The same on Wayland and X11, with the libraries GTK itself is built on.
+  # Whichever of the two this GTK has is what a console will need.
+  gtk_wayland = dependency('gtk4-wayland', required: false)
+  if gtk_wayland.found()
+    scanner = find_program(
+      dependency('wayland-scanner', native: true).get_variable('wayland_scanner'), native: true)
+    protocols = dependency('wayland-protocols').get_variable('pkgdatadir')
+    foreach name : ['pointer-constraints', 'relative-pointer']
+      xml = protocols / 'unstable' / name / name + '-unstable-v1.xml'
+      foreach kind, suffix : {'client-header': '-client-protocol.h', 'private-code': '-protocol.c'}
+        capture_sources += custom_target(
+          input: xml,
+          output: name + '-unstable-v1' + suffix,
+          command: [scanner, kind, '@INPUT@', '@OUTPUT@'],
+        )
+      endforeach
+    endforeach
+    capture_deps += [gtk_wayland, dependency('wayland-client')]
+    capture_args += '-DHAVE_WAYLAND_CAPTURE'
+  endif
+  gtk_x11 = dependency('gtk4-x11', required: false)
+  if gtk_x11.found()
+    capture_deps += [gtk_x11, dependency('x11'), dependency('xfixes')]
+    capture_args += '-DHAVE_X11_CAPTURE'
+  endif
 endif
+
+# Apart from the Vala, which would want a binding for each of its libraries.
+ui_deps += declare_dependency(
+  link_with: static_library(
+    'proxima-input',
+    'src/ui/input_platform.c',
+    capture_sources,
+    c_args: capture_args,
+    dependencies: [gtk, capture_deps],
+  ),
+)
 
 # The window icon, compiled in so there is no file to go looking for.
 ui_resources = gnome.compile_resources(
@@ -176,7 +218,6 @@ ui_resources = gnome.compile_resources(
 
 ui_sources = files(
   'src/ui/theme_platform.c',
-  'src/ui/input_platform.c',
   'src/ui/widgets.vala',
   'src/ui/guest_picture.vala',
   'src/ui/guest_view.vala',

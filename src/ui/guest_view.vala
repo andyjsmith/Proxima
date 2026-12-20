@@ -99,6 +99,11 @@ public class GuestView : Gtk.Widget {
     private bool focused;
     private bool let_go;
     private bool inhibited;
+    // The system would not hold the pointer, so it is only followed.
+    private bool cannot_capture;
+#if DARWIN
+    private uint pointer_tick;
+#endif
     private double last_x = -1;
     private double last_y = -1;
     private double scrolled;
@@ -356,21 +361,14 @@ public class GuestView : Gtk.Widget {
             return;
         }
         if (relative) {
-            int dx, dy;
             if (pointer_grabbed) {
-                if (InputPlatform.pointer_delta (out dx, out dy)) {
-                    pointer_pushed (dx, dy);
-                }
-            } else {
-#if !WINDOWS
-                // No capture here yet: follow the pointer until it reaches
-                // the console's edge.
-                dx = (int) (x - last_x);
-                dy = (int) (y - last_y);
+                collect_push ();
+            } else if (cannot_capture) {
+                var dx = (int) (x - last_x);
+                var dy = (int) (y - last_y);
                 if (dx != 0 || dy != 0) {
                     pointer_pushed (dx, dy);
                 }
-#endif
             }
         } else {
             int guest_x, guest_y;
@@ -380,6 +378,13 @@ public class GuestView : Gtk.Widget {
         }
         last_x = x;
         last_y = y;
+    }
+
+    private void collect_push () {
+        int dx, dy;
+        if (InputPlatform.pointer_delta (out dx, out dy)) {
+            pointer_pushed (dx, dy);
+        }
     }
 
     private bool on_button_event (Gdk.Event event) {
@@ -441,13 +446,25 @@ public class GuestView : Gtk.Widget {
         }
         double offset_x, offset_y;
         native.get_surface_transform (out offset_x, out offset_y);
-        pointer_grabbed = InputPlatform.pointer_capture (surface, (int) ((bounds.get_x () + offset_x) * scale),
-                                                         (int) ((bounds.get_y () + offset_y) * scale),
-                                                         (int) (bounds.get_width () * scale),
-                                                         (int) (bounds.get_height () * scale));
+        InputPlatform.Area area = {};
+        area.x = (int) ((bounds.get_x () + offset_x) * scale);
+        area.y = (int) ((bounds.get_y () + offset_y) * scale);
+        area.width = (int) (bounds.get_width () * scale);
+        area.height = (int) (bounds.get_height () * scale);
+        area.pointer_x = (bounds.get_x () + offset_x + last_x) * scale;
+        area.pointer_y = (bounds.get_y () + offset_y + last_y) * scale;
+        area.scale = scale;
+        pointer_grabbed = InputPlatform.pointer_capture (surface, area, collect_push);
+        cannot_capture = !pointer_grabbed;
         if (pointer_grabbed) {
+#if DARWIN
+            // Nothing keeps it in there but putting it back, in time.
+            pointer_tick = add_tick_callback (() => { collect_push (); return true; });
+#endif
             update_cursor ();
             grab_changed ();
+        } else {
+            info ("the pointer cannot be captured here; following it instead");
         }
         return pointer_grabbed;
     }
@@ -455,6 +472,9 @@ public class GuestView : Gtk.Widget {
     private void release_pointer () {
         if (pointer_grabbed) {
             InputPlatform.pointer_release ();
+#if DARWIN
+            remove_tick_callback (pointer_tick);
+#endif
             pointer_grabbed = false;
             update_cursor ();
             grab_changed ();
