@@ -34,9 +34,9 @@ public string describe_revert (JsonValue? latest) {
     return age != "" ? "Revert to \"%s\" (%s)".printf (name, age) : "Revert to \"%s\"".printf (name);
 }
 
-public Gtk.ToolButton tool_button (string label, string icon, string tooltip, bool important = false,
+public Ui.ToolButton tool_button (string label, string icon, string tooltip, bool important = false,
                                    bool sensitive = false) {
-    var item = new Gtk.ToolButton (null, label);
+    var item = new Ui.ToolButton (label);
     item.icon_name = icon;
     item.tooltip_text = tooltip;
     item.is_important = important;
@@ -44,33 +44,29 @@ public Gtk.ToolButton tool_button (string label, string icon, string tooltip, bo
     return item;
 }
 
-/* A fresh Send Key menu every time: a GtkMenu belongs to one place. */
-public Gtk.Menu send_key_menu (owned KeysHandler on_send) {
-    var menu = new Gtk.Menu ();
+/* A fresh Send Key menu every time: a menu belongs to one place. */
+public Ui.Menu send_key_menu (owned KeysHandler on_send) {
+    var menu = new Ui.Menu ();
     foreach (var entry in Keys.send_keys ()) {
         if (entry.is_separator) {
-            menu.append (new Gtk.SeparatorMenuItem ());
+            menu.separate ();
             continue;
         }
-        var item = new Gtk.MenuItem.with_label (entry.label);
+        var item = new Ui.MenuItem.with_label (entry.label);
         var keysyms = entry.keysyms;
-        item.activate.connect (() => on_send (keysyms));
+        item.chosen.connect (() => on_send (keysyms));
         menu.append (item);
     }
-    menu.show_all ();
     return menu;
 }
 
 /* Ctrl+Alt+Del as the click, the rest behind the arrow. */
-public Gtk.MenuToolButton send_key_button (owned KeysHandler on_send) {
-    var item = new Gtk.MenuToolButton (null, "Ctrl+Alt+Del");
-    item.icon_name = SEND_KEY_ICON;
-    item.tooltip_text = SEND_KEY_TOOLTIP;
-    item.set_arrow_tooltip_text ("Send another key combination");
+public Ui.MenuToolButton send_key_button (owned KeysHandler on_send) {
     // Both the menu and the click want the handler; a delegate can be
     // owned once, so the click goes through the menu's copy via a closure.
     KeysHandler handler = (owned) on_send;
-    item.set_menu (send_key_menu ((keys) => handler (keys)));
+    var item = new Ui.MenuToolButton ("Ctrl+Alt+Del", SEND_KEY_ICON, SEND_KEY_TOOLTIP, "Send another key combination",
+                                      send_key_menu ((keys) => handler (keys)));
     item.sensitive = false;
     item.clicked.connect (() => handler (Keys.CTRL_ALT_DEL));
     return item;
@@ -100,7 +96,7 @@ public class Controls : Object {
     }
 }
 
-public void add_power_buttons (Gtk.Toolbar bar, Controls controls, owned NameHandler on_click,
+public void add_power_buttons (Ui.ToolBar bar, Controls controls, owned NameHandler on_click,
                                string[] important = {}) {
     NameHandler handler = (owned) on_click;
     foreach (var name in Actions.TOOLBAR_ACTIONS) {
@@ -109,11 +105,11 @@ public void add_power_buttons (Gtk.Toolbar bar, Controls controls, owned NameHan
         var which = name;
         item.clicked.connect (() => handler (which));
         controls.add (name, item);
-        bar.insert (item, -1);
+        bar.append (item);
     }
 }
 
-public void add_snapshot_buttons (Gtk.Toolbar bar, Controls controls, owned NameHandler on_click,
+public void add_snapshot_buttons (Ui.ToolBar bar, Controls controls, owned NameHandler on_click,
                                   string[] important = {}) {
     NameHandler handler = (owned) on_click;
     foreach (var entry in SNAPSHOT_BUTTONS) {
@@ -121,7 +117,7 @@ public void add_snapshot_buttons (Gtk.Toolbar bar, Controls controls, owned Name
         var which = entry.name;
         item.clicked.connect (() => handler (which));
         controls.add (entry.name, item);
-        bar.insert (item, -1);
+        bar.append (item);
     }
 }
 
@@ -130,9 +126,9 @@ public void add_snapshot_buttons (Gtk.Toolbar bar, Controls controls, owned Name
  * would throw the icon away; the tooltip carries the difference. */
 public class BarButton : Gtk.Button {
     public BarButton (string icon, string tooltip, bool sensitive = false) {
-        relief = Gtk.ReliefStyle.NONE;
+        has_frame = false;
         focus_on_click = false;
-        add (new Gtk.Image.from_icon_name (icon, Gtk.IconSize.MENU));
+        child = new Gtk.Image.from_icon_name (icon);
         tooltip_text = tooltip;
         this.sensitive = sensitive;
     }
@@ -146,7 +142,7 @@ public void add_bar_power_buttons (Gtk.Box bar, Controls controls, owned NameHan
         var which = name;
         item.clicked.connect (() => handler (which));
         controls.add (name, item);
-        bar.pack_start (item, false, false, 0);
+        Ui.pack (bar, item);
     }
 }
 
@@ -157,32 +153,31 @@ public void add_bar_snapshot_buttons (Gtk.Box bar, Controls controls, owned Name
         var which = entry.name;
         item.clicked.connect (() => handler (which));
         controls.add (entry.name, item);
-        bar.pack_start (item, false, false, 0);
+        Ui.pack (bar, item);
     }
 }
 
-/* A box cannot hold a MenuToolButton, so the arrow is its own MenuButton. */
 public void add_bar_send_key_button (Gtk.Box bar, owned KeysHandler on_send, out BarButton keys,
                                      out Gtk.MenuButton arrow) {
     KeysHandler handler = (owned) on_send;
     keys = new BarButton (SEND_KEY_ICON, SEND_KEY_TOOLTIP, true);
     keys.clicked.connect (() => handler (Keys.CTRL_ALT_DEL));
-    bar.pack_start (keys, false, false, 0);
+    Ui.pack (bar, keys);
 
     arrow = new Gtk.MenuButton ();
-    arrow.relief = Gtk.ReliefStyle.NONE;
+    arrow.has_frame = false;
     arrow.focus_on_click = false;
-    arrow.add (new Gtk.Image.from_icon_name ("pan-down-symbolic", Gtk.IconSize.MENU));
+    arrow.child = new Gtk.Image.from_icon_name ("pan-down-symbolic");
     arrow.tooltip_text = "Send another key combination";
-    arrow.popup = send_key_menu ((k) => handler (k));
-    bar.pack_start (arrow, false, false, 0);
+    send_key_menu ((k) => handler (k)).attach (arrow);
+    Ui.pack (bar, arrow);
 }
 
 private void relabel (Gtk.Widget widget, string label) {
-    if (widget is Gtk.ToolButton) {
-        ((Gtk.ToolButton) widget).label = label;
-    } else if (widget is Gtk.MenuItem) {
-        ((Gtk.MenuItem) widget).label = label;
+    if (widget is Ui.ToolButton) {
+        ((Ui.ToolButton) widget).label = label;
+    } else if (widget is Ui.MenuItem) {
+        ((Ui.MenuItem) widget).label = label;
     }
     // BarButton and anything else: inert, see BarButton.
 }

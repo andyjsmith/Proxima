@@ -10,7 +10,8 @@
 
 namespace Proxima.Theme {
 
-public const string THEME_NAME = "Adwaita";
+// What GTK 4 calls its own theme, which is Adwaita.
+public const string THEME_NAME = "Default";
 
 // Tree row padding comes from cell renderer padding, not CSS, so it does
 // not come back on its own when the stylesheet is dropped.
@@ -23,22 +24,35 @@ private const string COMPACT_CSS = """
 button            { min-height: 0; min-width: 0; padding: 3px 10px; }
 entry             { min-height: 0; padding: 3px 6px; }
 combobox button   { padding: 2px 6px; }
+spinbutton        { min-height: 0; }
+spinbutton > text { min-height: 0; padding: 3px 6px; }
+spinbutton > button { min-height: 0; padding: 2px 8px; }
 
 notebook > header                     { min-height: 0; padding: 0; }
+notebook > header > tabs              { min-height: 4px; }
 notebook > header > tabs > tab        { min-height: 0; padding: 4px 12px; }
+
+infobar button + button               { margin-left: 6px; }
+.dialog-action-box                    { padding: 4px 8px 8px 8px; }
+.dialog-action-area                   { border-spacing: 6px; margin: 0; padding: 0; }
 
 headerbar         { min-height: 34px; padding: 0 4px; }
 headerbar button  { min-height: 24px; }
 
-headerbar menubar            { background: none; border: none; padding: 0; }
-headerbar menubar > menuitem { padding: 4px 9px; border-radius: 4px; }
-headerbar menubar > menuitem:hover {
-    background-color: alpha(currentColor, 0.12);
-}
+menubar           { background: none; border: none; padding: 0; box-shadow: none; }
+menubar > item    { min-height: 0; padding: 4px 9px; border-radius: 4px; }
+menubar > item:selected { background-color: alpha(currentColor, 0.12); color: inherit; }
 
-toolbar           { padding: 2px; }
-statusbar         { min-height: 0; padding: 0; }
-menuitem          { min-height: 0; padding: 3px 8px; }
+popover.menu > contents            { padding: 4px; }
+popover.menu modelbutton           { min-height: 0; min-width: 0; padding: 4px 8px; border-radius: 4px;
+                                     font-weight: normal; }
+popover.menu modelbutton:disabled  { opacity: 0.5; }
+popover.menu separator             { margin: 3px 0; }
+
+.proxima-toolbar                   { padding: 2px; }
+.proxima-toolbar button            { padding: 4px 7px; }
+.proxima-toolbar menubutton.narrow > button { padding: 4px 1px; min-width: 14px; }
+.proxima-toolbar > separator       { margin: 3px 4px; }
 
 paned > separator { min-width: 1px; min-height: 1px; }
 scrollbar slider  { min-width: 9px; min-height: 9px; }
@@ -108,14 +122,6 @@ scrollbar slider  { min-width: 9px; min-height: 9px; }
 .status-error     { color: #e01b24; }
 
 .tab-close        { padding: 0; min-height: 16px; min-width: 16px; }
-
-.toolbar-menus menubar,
-.toolbar-menus menubar > menuitem {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-}
-.toolbar-menus menubar { padding: 0; margin: 0; }
 
 .labelled-icon image { margin-right: 6px; }
 
@@ -285,15 +291,14 @@ public class DarkModeWatcher : Object {
 
 /* Stop a window from washing out when it loses focus.
  *
- * GTK3 sets BACKDROP on an inactive toplevel and propagates it to every
- * child. Clearing the flag, rather than restyling the state, keeps every
- * theme rule keyed on :backdrop from matching -- including the disabled
- * styling of insensitive widgets, which CSS could not have left alone.
+ * GTK sets BACKDROP on an inactive window and passes it on to every child.
+ * Clearing the flag, rather than restyling the state, keeps every theme
+ * rule keyed on :backdrop from matching -- including the disabled styling
+ * of insensitive widgets, which CSS could not have left alone.
  *
- * The clearing waits for an idle: GTK emits state-flags-changed before it
- * has finished walking the children, and clearing from inside the handler
- * leaves the children in backdrop for good. The idle runs above redraw
- * priority so the dimmed frame is never painted. */
+ * The clearing waits for an idle above redraw priority: GTK may still be
+ * walking the children when it says the state changed, and the dimmed frame
+ * must never be painted. */
 private delegate void Thunk ();
 
 public void keep_active (Gtk.Window window) {
@@ -315,7 +320,7 @@ public void keep_active (Gtk.Window window) {
     };
     window.state_flags_changed.connect (() => check ());
     window.notify["is-active"].connect (() => check ());
-    window.destroy.connect (() => { dead = true; });
+    Ui.on_closed (window, () => { dead = true; });
     check ();
 }
 
@@ -326,13 +331,15 @@ public Gtk.Window decorate (Gtk.Window window) {
     if (window.get_realized ()) {
         Platform.dark_titlebar (window, dark_now);
     } else {
-        window.realize.connect (() => Platform.dark_titlebar (window, dark_now));
+        ((Gtk.Widget) window).realize.connect (() => Platform.dark_titlebar (window, dark_now));
     }
     return window;
 }
 
 public void decorate_all () {
-    foreach (var window in Gtk.Window.list_toplevels ()) {
+    var all = Gtk.Window.get_toplevels ();
+    for (uint i = 0; i < all.get_n_items (); i++) {
+        var window = (Gtk.Window) all.get_item (i);
         if (window.get_realized ()) {
             Platform.dark_titlebar (window, dark_now);
         }
@@ -348,7 +355,6 @@ public struct Choice {
 
 public const Choice[] ANTIALIAS_CHOICES = {
     { "grayscale", "Grayscale (fixes colour fringing)" },
-    { "subpixel", "Subpixel / ClearType" },
     { "none", "None (aliased)" },
     { "default", "System default" },
 };
@@ -362,31 +368,13 @@ public const Choice[] HINT_STYLE_CHOICES = {
 
 public const Choice[] FONT_BACKEND_CHOICES = {
     { "fontconfig", "FreeType (hinting works)" },
-    { "win32", "GDI (Windows, hinting ignored)" },
+    { "win32", "DirectWrite (Windows, hinting ignored)" },
     { "default", "Platform default" },
 };
 
 public const string[] FONT_CHOICES = {
     "", "Segoe UI 9", "Segoe UI 10", "Inter 10", "Noto Sans 10", "Cantarell 11", "DejaVu Sans 10", "Tahoma 9",
 };
-
-private Cairo.Antialias cairo_antialias (string name) {
-    switch (name) {
-    case "subpixel": return Cairo.Antialias.SUBPIXEL;
-    case "none": return Cairo.Antialias.NONE;
-    case "default": return Cairo.Antialias.DEFAULT;
-    default: return Cairo.Antialias.GRAY;
-    }
-}
-
-private Cairo.HintStyle cairo_hint_style (string name) {
-    switch (name) {
-    case "full": return Cairo.HintStyle.FULL;
-    case "medium": return Cairo.HintStyle.MEDIUM;
-    case "none": return Cairo.HintStyle.NONE;
-    default: return Cairo.HintStyle.SLIGHT;
-    }
-}
 
 /* Which cairo font backend Pango is using, and whether hinting works: only
  * FreeType honours cairo's hint styles. */
@@ -422,80 +410,40 @@ private void remember_fonts (Gtk.Settings settings) {
                   "gtk-font-name", out original_font);
 }
 
-/* Push new font options into every widget's PangoContext: existing widgets
- * otherwise keep the old one and nothing visibly changes. */
-public void refresh_pango (Gtk.Widget widget, Cairo.FontOptions? options) {
-    var context = widget.get_pango_context ();
-    if (context != null) {
-        Pango.cairo_context_set_font_options (context, options);
-        context.changed ();
-    }
-    if (widget is Gtk.Label) {
-        var layout = ((Gtk.Label) widget).get_layout ();
-        if (layout != null) {
-            layout.context_changed ();
-        }
-    }
-    if (widget is Gtk.Container) {
-        foreach (var child in ((Gtk.Container) widget).get_children ()) {
-            refresh_pango (child, options);
-        }
-    }
-    widget.queue_resize ();
-    widget.queue_draw ();
-}
-
-/* Order matters: GTK regenerates the screen's font options whenever a
- * gtk-xft-* property changes, so those go first and the screen's own
- * options last, where nothing overwrites them. On Windows GTK ignores the
- * xft settings and forces subpixel on; the screen options are what work. */
-public void apply_font_options (Gdk.Screen screen, Config config, Gtk.Widget? root) {
+/* How text is drawn, through GTK's own settings. MANUAL is what makes it
+ * look at them: left to itself it decides from the screen's resolution.
+ * Subpixel (ClearType) rendering is gone from GTK 4, so a stored wish for it
+ * means grayscale. */
+public void apply_font_options (Config config) {
     var settings = Gtk.Settings.get_default ();
     remember_fonts (settings);
-    var antialias = config.get_string ("antialias");
     var hint_style = config.get_string ("hint_style");
-    if (antialias == "") {
-        antialias = "grayscale";
-    }
     if (hint_style == "") {
         hint_style = "slight";
     }
-
-    settings.set ("gtk-xft-antialias", antialias == "none" ? 0 : 1,
-                  "gtk-xft-rgba", antialias == "subpixel" ? "rgb" : "none",
+    if (settings.get_class ().find_property ("gtk-font-rendering") != null) {
+        settings.set ("gtk-font-rendering", 1);
+    }
+    settings.set ("gtk-xft-antialias", config.get_string ("antialias") == "none" ? 0 : 1,
+                  "gtk-xft-rgba", "none",
                   "gtk-xft-hinting", hint_style == "none" ? 0 : 1,
-                  "gtk-xft-hintstyle", "hint" + hint_style);
+                  "gtk-xft-hintstyle", "hint" + hint_style,
+                  "gtk-hint-font-metrics", config.get_bool ("hint_metrics"));
     var font = config.get_string ("font_name");
-    if (font != "") {
-        settings.set ("gtk-font-name", font);
-    }
-
-    var options = new Cairo.FontOptions ();
-    options.set_antialias (cairo_antialias (antialias));
-    options.set_hint_style (cairo_hint_style (hint_style));
-    options.set_hint_metrics (config.get_bool ("hint_metrics") ? Cairo.HintMetrics.ON : Cairo.HintMetrics.OFF);
-    options.set_subpixel_order (Cairo.SubpixelOrder.RGB);
-    screen.set_font_options (options);
-
-    settings.set ("gtk-fontconfig-timestamp", (uint) (get_real_time () / 1000000));
-    if (root != null) {
-        refresh_pango (root, options);
-    }
+    settings.set ("gtk-font-name", font != "" ? font : original_font);
 }
 
 /* The mirror of apply_font_options: undone rather than skipped, since the
  * settings are global to the process. */
-public void restore_font_options (Gdk.Screen screen, Gtk.Widget? root) {
+public void restore_font_options () {
     var settings = Gtk.Settings.get_default ();
     remember_fonts (settings);
+    if (settings.get_class ().find_property ("gtk-font-rendering") != null) {
+        settings.set ("gtk-font-rendering", 0);
+    }
     settings.set ("gtk-xft-antialias", original_antialias, "gtk-xft-rgba", original_rgba,
                   "gtk-xft-hinting", original_hinting, "gtk-xft-hintstyle", original_hintstyle,
-                  "gtk-font-name", original_font);
-    screen.set_font_options (null);
-    settings.set ("gtk-fontconfig-timestamp", (uint) (get_real_time () / 1000000));
-    if (root != null) {
-        refresh_pango (root, null);
-    }
+                  "gtk-hint-font-metrics", false, "gtk-font-name", original_font);
 }
 
 // -- apply ---------------------------------------------------------------
@@ -503,8 +451,8 @@ public void restore_font_options (Gdk.Screen screen, Gtk.Widget? root) {
 /* The stylesheet, font rendering and titlebar in one pass. Returns whether
  * the result is dark, for anything that draws its own colours. Re-run on
  * every settings change, so it undoes as well as does. */
-public bool apply (Config config, Gtk.Widget? root = null) {
-    var screen = Gdk.Screen.get_default ();
+public bool apply (Config config) {
+    var display = Gdk.Display.get_default ();
     var settings = Gtk.Settings.get_default ();
     remember (settings);
 
@@ -518,7 +466,7 @@ public bool apply (Config config, Gtk.Widget? root = null) {
 
     if (providers != null) {
         foreach (var existing in providers) {
-            Gtk.StyleContext.remove_provider_for_screen (screen, existing);
+            Gtk.StyleContext.remove_provider_for_display (display, existing);
         }
     }
     providers = {};
@@ -526,18 +474,14 @@ public bool apply (Config config, Gtk.Widget? root = null) {
     if (system_now) {
         settings.set ("gtk-theme-name", original_theme,
                       "gtk-application-prefer-dark-theme", original_prefer_dark);
-        restore_font_options (screen, root);
+        restore_font_options ();
     } else {
         settings.set ("gtk-theme-name", THEME_NAME, "gtk-application-prefer-dark-theme", dark_now);
         var provider = new Gtk.CssProvider ();
-        try {
-            provider.load_from_data (build_css (dark_now));
-            Gtk.StyleContext.add_provider_for_screen (screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-            providers += provider;
-        } catch (Error e) {
-            warning ("compact CSS not applied: %s", e.message);
-        }
-        apply_font_options (screen, config, root);
+        provider.load_from_string (build_css (dark_now));
+        Gtk.StyleContext.add_provider_for_display (display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        providers += provider;
+        apply_font_options (config);
     }
 
     decorate_all ();

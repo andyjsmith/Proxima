@@ -1,8 +1,7 @@
 /* Fullscreen console handling, shared by the main window and pop-outs --
  *
  * The window goes fullscreen and its chrome is hidden, rather than the
- * console being reparented into a new toplevel: moving a SpiceDisplay
- * between toplevels rebuilds its GdkWindow under a live connection.
+ * console being reparented into a new toplevel.
  *
  * A floating bar sits at the top edge. Unpinned it hides itself and returns
  * when the pointer reaches the top. Reveal is polled rather than driven by
@@ -25,17 +24,22 @@ namespace Monitors {
         public int x;
     }
 
+    private Gdk.Monitor? monitor_at (int number) {
+        var display = Gdk.Display.get_default ();
+        return display != null && number >= 0 ? (Gdk.Monitor?) display.get_monitors ().get_item (number) : null;
+    }
+
+    public int count () {
+        var display = Gdk.Display.get_default ();
+        return display != null ? (int) display.get_monitors ().get_n_items () : 0;
+    }
+
     /* Every monitor left to right, so a second head lands on the monitor
      * next to the first rather than wherever enumeration put it. */
     public int[] layout () {
-        int[] result = {};
-        var display = Gdk.Display.get_default ();
-        if (display == null) {
-            return result;
-        }
         Placement[] order = {};
-        for (int i = 0; i < display.get_n_monitors (); i++) {
-            var monitor = display.get_monitor (i);
+        for (int i = 0; i < count (); i++) {
+            var monitor = monitor_at (i);
             if (monitor != null) {
                 order += Placement () { number = i, x = monitor.geometry.x };
             }
@@ -49,6 +53,7 @@ namespace Monitors {
             }
             order[j + 1] = held;
         }
+        int[] result = {};
         foreach (var entry in order) {
             result += entry.number;
         }
@@ -57,11 +62,7 @@ namespace Monitors {
 
     public bool geometry (int number, out Gdk.Rectangle rect) {
         rect = Gdk.Rectangle ();
-        var display = Gdk.Display.get_default ();
-        if (display == null || number < 0 || number >= display.get_n_monitors ()) {
-            return false;
-        }
-        var monitor = display.get_monitor (number);
+        var monitor = monitor_at (number);
         if (monitor == null) {
             return false;
         }
@@ -69,27 +70,45 @@ namespace Monitors {
         return true;
     }
 
-    public void place_on (Gtk.Window window, int number) {
-        Gdk.Rectangle rect;
-        if (geometry (number, out rect)) {
-            window.move (rect.x, rect.y);
-            window.resize (rect.width, rect.height);
+    /* Which monitor a window is on. */
+    public int holding (Gtk.Window window) {
+        var surface = window.get_surface ();
+        var here = surface != null ? surface.display.get_monitor_at_surface (surface) : null;
+        for (int i = 0; i < count (); i++) {
+            if (here != null && monitor_at (i) == here) {
+                return i;
+            }
         }
+        return 0;
     }
 
-    /* Placed by hand before being asked, because asking is not enough:
-     * fullscreen_on_monitor() can come out as a plain fullscreen on the
-     * monitor the window is already on, which is the one to avoid. */
     public void fullscreen_on (Gtk.Window window, int number) {
-        Gdk.Rectangle rect;
-        var known = geometry (number, out rect);
-        place_on (window, number);
-        var screen = window.get_screen ();
-        if (known && screen != null) {
-            window.fullscreen_on_monitor (screen, number);
-            return;
+        var monitor = monitor_at (number);
+        if (monitor != null) {
+            window.fullscreen_on_monitor (monitor);
+        } else {
+            window.fullscreen ();
         }
-        window.fullscreen ();
+    }
+}
+
+/* One more head of a guest, on a monitor of its own: the bar on the first
+ * monitor speaks for the whole session. Closing it leaves full screen
+ * everywhere. */
+private class HeadWindow : Gtk.Window, ShortcutHost {
+    private unowned FullscreenController controller;
+
+    public HeadWindow (FullscreenController controller, string title, Gtk.Widget holder) {
+        Object (title: title);
+        this.controller = controller;
+        decorated = false;
+        child = holder;
+        controller.watch_keys (this);
+        close_request.connect (() => { controller.leave (); return true; });
+    }
+
+    public bool guest_shortcut (uint scancode) {
+        return controller.handle_scancode (scancode);
     }
 }
 
@@ -146,34 +165,34 @@ public class FullscreenController : Object {
         revealer.halign = Gtk.Align.CENTER;
         revealer.valign = Gtk.Align.START;
         revealer.reveal_child = false;
-        revealer.no_show_all = true;
+        revealer.visible = false;
 
         var bar = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4);
-        bar.get_style_context ().add_class ("fullscreen-bar");
+        bar.add_css_class ("fullscreen-bar");
         title_label = new Gtk.Label (null);
         title_label.ellipsize = Pango.EllipsizeMode.END;
         title_label.max_width_chars = 30;
-        bar.pack_start (title_label, false, false, 4);
-        bar.pack_start (new Gtk.Separator (Gtk.Orientation.VERTICAL), false, false, 2);
+        Ui.pack (bar, title_label, false, true, 4);
+        Ui.pack (bar, new Gtk.Separator (Gtk.Orientation.VERTICAL), false, true, 2);
 
         // The guest's own controls, in the toolbar's order, so going full
         // screen stops meaning "leave the buttons behind".
         if (on_power != null && power_items != null) {
             Toolbar.add_bar_power_buttons (bar, power_items, (owned) on_power);
-            bar.pack_start (new Gtk.Separator (Gtk.Orientation.VERTICAL), false, false, 2);
+            Ui.pack (bar, new Gtk.Separator (Gtk.Orientation.VERTICAL), false, true, 2);
         }
         if (on_snapshot != null && snapshot_items != null) {
             Toolbar.add_bar_snapshot_buttons (bar, snapshot_items, (owned) on_snapshot);
-            bar.pack_start (new Gtk.Separator (Gtk.Orientation.VERTICAL), false, false, 2);
+            Ui.pack (bar, new Gtk.Separator (Gtk.Orientation.VERTICAL), false, true, 2);
         }
         Toolbar.BarButton keys;
         Gtk.MenuButton arrow;
         Toolbar.add_bar_send_key_button (bar, (k) => send_keys (k), out keys, out arrow);
-        bar.pack_start (new Gtk.Separator (Gtk.Orientation.VERTICAL), false, false, 2);
+        Ui.pack (bar, new Gtk.Separator (Gtk.Orientation.VERTICAL), false, true, 2);
 
         pin = new Gtk.ToggleButton ();
-        pin.relief = Gtk.ReliefStyle.NONE;
-        pin.add (new Gtk.Image.from_icon_name ("view-pin-symbolic", Gtk.IconSize.MENU));
+        pin.has_frame = false;
+        pin.child = new Gtk.Image.from_icon_name ("view-pin-symbolic");
         pin.tooltip_text = "Keep this bar visible";
         pin.toggled.connect (() => {
             if (pin.active) {
@@ -182,17 +201,16 @@ public class FullscreenController : Object {
                 hide_at = get_monotonic_time () + 1000000;
             }
         });
-        bar.pack_start (pin, false, false, 0);
+        Ui.pack (bar, pin);
 
         var leave_button = new Gtk.Button ();
-        leave_button.relief = Gtk.ReliefStyle.NONE;
-        leave_button.add (new Gtk.Image.from_icon_name ("view-restore-symbolic", Gtk.IconSize.MENU));
+        leave_button.has_frame = false;
+        leave_button.child = new Gtk.Image.from_icon_name ("view-restore-symbolic");
         leave_button.tooltip_text = "Exit full screen (Ctrl+Alt+Enter)";
         leave_button.clicked.connect (() => leave ());
-        bar.pack_start (leave_button, false, false, 0);
+        Ui.pack (bar, leave_button);
 
-        revealer.add (bar);
-        bar.show_all ();
+        revealer.child = bar;
         return revealer;
     }
 
@@ -295,7 +313,7 @@ public class FullscreenController : Object {
      * resize has landed, which some guests need. */
     private void span_monitors (ConsoleView console) {
         int[] order = {};
-        var home = current_monitor ();
+        var home = Monitors.holding (window);
         foreach (var number in Monitors.layout ()) {
             if (number != home) {
                 order += number;
@@ -333,12 +351,9 @@ public class FullscreenController : Object {
                 info ("spanning stopped: head %d could not be built", head);
                 break;
             }
-            var extra = build_head_window ("%s - monitor %d".printf (console.title, i + 2), holder);
-            // Placed before it is mapped as well as after: a window first
-            // shown on the wrong monitor can be fullscreened there.
-            Monitors.place_on (extra, monitor);
-            extra.show_all ();
+            var extra = new HeadWindow (this, "%s - monitor %d".printf (console.title, i + 2), holder);
             Monitors.fullscreen_on (extra, monitor);
+            extra.present ();
             extra_heads += head;
             extra_windows += extra;
             Gdk.Rectangle rect;
@@ -346,37 +361,6 @@ public class FullscreenController : Object {
                 console.set_head_size (head, rect.width, rect.height);
             }
         }
-    }
-
-    private int current_monitor () {
-        var display = Gdk.Display.get_default ();
-        var gdk_window = window.get_window ();
-        if (display == null || gdk_window == null) {
-            return 0;
-        }
-        var here = display.get_monitor_at_window (gdk_window);
-        if (here == null) {
-            return 0;
-        }
-        for (int i = 0; i < display.get_n_monitors (); i++) {
-            if (display.get_monitor (i) == here) {
-                return i;
-            }
-        }
-        return 0;
-    }
-
-    /* Nothing but one head of the guest: the bar on the first monitor speaks
-     * for the whole session. Closing it leaves full screen everywhere. */
-    private Gtk.Window build_head_window (string title, Gtk.Widget holder) {
-        var extra = new Gtk.Window ();
-        extra.title = title;
-        extra.decorated = false;
-        extra.key_press_event.connect ((event) => handle_key_press (event));
-        extra.key_release_event.connect ((event) => handle_key_release (event));
-        extra.delete_event.connect (() => { leave (); return true; });
-        extra.add (holder);
-        return extra;
     }
 
     private void close_extra_windows () {
@@ -412,18 +396,19 @@ public class FullscreenController : Object {
             set_revealed (true);
             return true;
         }
-        var gdk_window = window.get_window ();
-        var display = Gdk.Display.get_default ();
-        var seat = display != null ? display.get_default_seat () : null;
+        var surface = window.get_surface ();
+        var seat = window.display.get_default_seat ();
         var pointer = seat != null ? seat.get_pointer () : null;
-        if (gdk_window == null || pointer == null) {
+        if (surface == null || pointer == null) {
             return true;
         }
-        int x, y;
+        double x, y;
         Gdk.ModifierType mask;
-        gdk_window.get_device_position (pointer, out x, out y, out mask);
+        if (!surface.get_device_position (pointer, out x, out y, out mask)) {
+            return true;
+        }
         // Spanning, the next monitor's top edge reports the same y as ours.
-        if (spanning && (x < 0 || x > gdk_window.get_width ())) {
+        if (spanning && (x < 0 || x > surface.get_width ())) {
             return true;
         }
         var now = get_monotonic_time ();
@@ -433,7 +418,7 @@ public class FullscreenController : Object {
             return true;
         }
         if (revealer.reveal_child) {
-            var height = revealer.get_allocated_height ();
+            var height = revealer.get_height ();
             if (y >= 0 && y <= height + 4) {
                 hide_at = -1;
                 return true;
@@ -459,15 +444,34 @@ public class FullscreenController : Object {
                || keyval == Gdk.Key.Meta_R;
     }
 
+    /* A window's keys, seen before anything in it has them. */
+    public void watch_keys (Gtk.Window target) {
+        var keys = new Gtk.EventControllerKey ();
+        keys.propagation_phase = Gtk.PropagationPhase.CAPTURE;
+        keys.key_pressed.connect ((keyval, keycode, state) => handle_key_press (keyval, state));
+        keys.key_released.connect ((keyval) => handle_key_release (keyval));
+        ((Gtk.Widget) target).add_controller (keys);
+    }
+
+    /* The same combination from a console holding the whole keyboard, which
+     * GTK never sees. */
+    public bool handle_scancode (uint scancode) {
+        if (scancode != Scancodes.ENTER && scancode != Scancodes.KP_ENTER) {
+            return false;
+        }
+        // Not from inside the keyboard hook.
+        Idle.add (() => { toggle (); return false; });
+        return true;
+    }
+
     /* Ctrl+Alt+Enter toggles; anything else disarms the release check. */
-    public bool handle_key_press (Gdk.EventKey event) {
-        var keyval = event.keyval;
-        var modifiers = event.state & Gtk.accelerator_get_default_mod_mask ();
-        var wanted = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK;
+    public bool handle_key_press (uint keyval, Gdk.ModifierType state) {
+        var modifiers = state & Gtk.accelerator_get_default_mod_mask ();
+        var wanted = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK;
         if (is_ctrl (keyval) || is_alt (keyval)) {
-            // event.state is the moment before this press.
+            // The state is the moment before this press.
             var ctrl = (modifiers & Gdk.ModifierType.CONTROL_MASK) != 0 || is_ctrl (keyval);
-            var alt = (modifiers & Gdk.ModifierType.MOD1_MASK) != 0 || is_alt (keyval);
+            var alt = (modifiers & Gdk.ModifierType.ALT_MASK) != 0 || is_alt (keyval);
             if (ctrl && alt) {
                 ungrab_armed = true;
             }
@@ -482,16 +486,15 @@ public class FullscreenController : Object {
     }
 
     /* Ctrl+Alt pressed and released alone hands input back. */
-    public bool handle_key_release (Gdk.EventKey event) {
-        if (!ungrab_armed || !(is_ctrl (event.keyval) || is_alt (event.keyval))) {
-            return false;
+    public void handle_key_release (uint keyval) {
+        if (!ungrab_armed || !(is_ctrl (keyval) || is_alt (keyval))) {
+            return;
         }
         ungrab_armed = false;
         var console = get_console ();
         if (console != null) {
             console.release_input ();
         }
-        return false;
     }
 }
 

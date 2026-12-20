@@ -28,7 +28,7 @@ public class DatacenterWindow : Gtk.Window {
     private Gtk.Entry tag_style;
 
     public DatacenterWindow (MainWindow main, ProxmoxApi api, string label) {
-        Object (title: "Datacenter - %s".printf (label), transient_for: main, type: Gtk.WindowType.TOPLEVEL);
+        Object (title: "Datacenter - %s".printf (label), transient_for: main);
         this.main = main;
         this.api = api;
         this.label = label;
@@ -43,7 +43,7 @@ public class DatacenterWindow : Gtk.Window {
         notebook.append_page (log_page (), new Gtk.Label ("Cluster Log"));
 
         var storage = new Gtk.Button.with_label ("Storage...");
-        storage.margin = 4;
+        Ui.border (storage, 4);
         storage.clicked.connect (() => {
             string? node = null;
             Node[] nodes = {};
@@ -59,23 +59,22 @@ public class DatacenterWindow : Gtk.Window {
                     return;
                 }
                 var dialog = new StorageConfigDialog (this, api, node);
-                dialog.run ();
+                Ui.run (dialog);
                 dialog.destroy ();
             });
         });
         notebook.set_action_widget (storage, Gtk.PackType.END);
-        storage.show ();
 
         status = new Gtk.Label (null);
         status.xalign = 0;
         status.ellipsize = Pango.EllipsizeMode.END;
-        status.margin = 6;
+        Ui.border (status, 6);
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-        box.pack_start (notebook, true, true, 0);
-        box.pack_start (status, false, false, 0);
-        add (box);
+        Ui.pack (box, notebook, true);
+        Ui.pack (box, status);
+        child = box;
         Theme.decorate (this);
-        show_all ();
+        present ();
         load_jobs ();
         load_pools ();
         load_ha ();
@@ -91,7 +90,7 @@ public class DatacenterWindow : Gtk.Window {
         var b = new Gtk.Button.with_label (label);
         b.clicked.connect (() => callback ());
         if (destructive) {
-            b.get_style_context ().add_class ("destructive-action");
+            b.add_css_class ("destructive-action");
         }
         return b;
     }
@@ -99,19 +98,19 @@ public class DatacenterWindow : Gtk.Window {
     private static Gtk.Box row (Gtk.Widget[] left, Gtk.Widget[] right = {}) {
         var actions = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         foreach (var widget in left) {
-            actions.pack_start (widget, false, false, 0);
+            Ui.pack (actions, widget);
         }
         foreach (var widget in right) {
-            actions.pack_end (widget, false, false, 0);
+            Ui.pack_end (actions, widget);
         }
         return actions;
     }
 
     private static Gtk.Box column (Gtk.Widget[] children, int fill_index) {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
-        box.border_width = 8;
+        Ui.border (box, 8);
         for (int i = 0; i < children.length; i++) {
-            box.pack_start (children[i], i == fill_index, i == fill_index, 0);
+            Ui.pack (box, children[i], i == fill_index, i == fill_index, 0);
         }
         return box;
     }
@@ -179,7 +178,7 @@ public class DatacenterWindow : Gtk.Window {
             }
         }
         var dialog = new BackupJobDialog (this, api, existing);
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             var data = dialog.form ();
             var id = existing != null ? existing.get_str ("id") : "";
             Background.run ("backup-job", () => {
@@ -219,10 +218,10 @@ public class DatacenterWindow : Gtk.Window {
             grid.add_row ("Name", name);
             var comment = new Gtk.Entry ();
             grid.add_row ("Comment", comment);
-            dialog.get_content_area ().pack_start (grid, true, true, 0);
+            Ui.pack (dialog.get_content_area (), grid, true);
             Theme.decorate (dialog);
-            dialog.show_all ();
-            if (dialog.run () == Gtk.ResponseType.OK && name.text.strip () != "") {
+            dialog.present ();
+            if (Ui.run (dialog) == Gtk.ResponseType.OK && name.text.strip () != "") {
                 var id = name.text.strip ();
                 var text = comment.text.strip ();
                 Background.run ("pool-add", () => { api.create_pool (id, text); }, reload_after ("Create pool", load_pools));
@@ -251,8 +250,12 @@ public class DatacenterWindow : Gtk.Window {
                             reload_after ("Remove from pool", load_members));
         });
         var paned = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
-        paned.pack1 (column ({ pools, row ({ add_pool }, { remove_pool }) }, 0), false, false);
-        paned.pack2 (column ({ members, row ({ add_member }, { remove_member }) }, 0), true, false);
+        paned.start_child = column ({ pools, row ({ add_pool }, { remove_pool }) }, 0);
+        paned.resize_start_child = false;
+        paned.shrink_start_child = false;
+        paned.end_child = column ({ members, row ({ add_member }, { remove_member }) }, 0);
+        paned.resize_end_child = true;
+        paned.shrink_end_child = false;
         paned.position = 340;
         return paned;
     }
@@ -308,10 +311,10 @@ public class DatacenterWindow : Gtk.Window {
         stores.placeholder_text = "local-lvm";
         grid.add_row ("Storages", stores);
         grid.add_note ("A guest can be in only one pool.");
-        dialog.get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (dialog.get_content_area (), grid, true);
         Theme.decorate (dialog);
-        dialog.show_all ();
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        dialog.present ();
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             string[] ids = {};
             foreach (var part in vms.text.replace (" ", ",").split (",")) {
                 if (part.strip () != "") {
@@ -351,7 +354,7 @@ public class DatacenterWindow : Gtk.Window {
                                   + "three votes and storage every node can reach.");
         note.xalign = 0;
         note.wrap = true;
-        note.get_style_context ().add_class ("dim-label");
+        note.add_css_class ("dim-label");
         return column ({ ha, row ({ add, edit }, { remove }), note }, 0);
     }
 
@@ -415,10 +418,10 @@ public class DatacenterWindow : Gtk.Window {
         var comment_entry = new Gtk.Entry ();
         comment_entry.text = comment;
         grid.add_row ("Comment", comment_entry);
-        dialog.get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (dialog.get_content_area (), grid, true);
         Theme.decorate (dialog);
-        dialog.show_all ();
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        dialog.present ();
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             var new_state = state_combo.active_id ?? "started";
             var max_restart = (int) restart_spin.value;
             var max_relocate = (int) relocate_spin.value;
@@ -492,12 +495,12 @@ public class DatacenterWindow : Gtk.Window {
         tag_style.placeholder_text = "shape=circle,ordering=config";
         grid.add_row ("Tag style", tag_style, "As the web interface's tag-style property");
         var save = button ("Apply Options", save_options);
-        save.get_style_context ().add_class ("suggested-action");
+        save.add_css_class ("suggested-action");
         save.halign = Gtk.Align.START;
         grid.add_wide (save);
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
-        scroll.add (grid);
+        scroll.child = grid;
         return scroll;
     }
 
@@ -636,7 +639,7 @@ public class BackupJobDialog : Gtk.Dialog {
         set_default_size (540, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         ok = add_button (existing == null ? "Add" : "Save", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         enabled = new Gtk.CheckButton.with_label ("Enabled");
         enabled.active = existing == null || existing.get ("enabled") == null || existing.get ("enabled").truthy ();
@@ -690,14 +693,14 @@ public class BackupJobDialog : Gtk.Dialog {
             keep += spin;
             grid.add_row (labels[i], spin);
         }
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
         scroll.propagate_natural_height = true;
         scroll.max_content_height = 600;
-        scroll.add (grid);
-        get_content_area ().pack_start (scroll, true, true, 0);
+        scroll.child = grid;
+        Ui.pack (get_content_area (), scroll, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
         validate ();
 
         JsonValue[] stores = {};

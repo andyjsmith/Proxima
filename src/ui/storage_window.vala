@@ -59,7 +59,7 @@ public class StorageWindow : Gtk.Window {
     };
 
     public StorageWindow (MainWindow main, ProxmoxApi api, string node) {
-        Object (title: "Storage - %s".printf (node), transient_for: main, type: Gtk.WindowType.TOPLEVEL);
+        Object (title: "Storage - %s".printf (node), transient_for: main);
         this.main = main;
         this.api = api;
         this.node = node;
@@ -76,25 +76,24 @@ public class StorageWindow : Gtk.Window {
                                    + "directories, LVM, ZFS and more";
         definitions.clicked.connect (() => {
             var dialog = new StorageConfigDialog (this, api, node);
-            dialog.run ();
+            Ui.run (dialog);
             dialog.destroy ();
             load_storages ();
         });
-        definitions.margin = 4;
+        Ui.border (definitions, 4);
         notebook.set_action_widget (definitions, Gtk.PackType.END);
-        definitions.show ();
 
         status = new Gtk.Label (null);
         status.xalign = 0;
         status.ellipsize = Pango.EllipsizeMode.END;
-        status.margin = 6;
+        Ui.border (status, 6);
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-        box.pack_start (notebook, true, true, 0);
-        box.pack_start (status, false, false, 0);
-        add (box);
+        Ui.pack (box, notebook, true);
+        Ui.pack (box, status);
+        child = box;
 
         Theme.decorate (this);
-        show_all ();
+        present ();
         progress.hide ();
         load_storages ();
         load_disks ();
@@ -117,9 +116,9 @@ public class StorageWindow : Gtk.Window {
     }
 
     private static Gtk.ScrolledWindow scrolled (Gtk.Widget child) {
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
-        scroll.add (child);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
+        scroll.child = child;
         return scroll;
     }
 
@@ -174,19 +173,19 @@ public class StorageWindow : Gtk.Window {
         notes_button = new Gtk.Button.with_label ("Notes and Protection...");
         notes_button.clicked.connect (edit_backup);
         delete_button = new Gtk.Button.with_label ("Delete");
-        delete_button.get_style_context ().add_class ("destructive-action");
+        delete_button.add_css_class ("destructive-action");
         delete_button.clicked.connect (delete_selected);
-        var refresh = new Gtk.Button.from_icon_name ("view-refresh-symbolic", Gtk.IconSize.BUTTON);
+        var refresh = new Gtk.Button.from_icon_name ("view-refresh-symbolic");
         refresh.tooltip_text = "Refresh";
         refresh.clicked.connect (() => load_storages ());
 
         var actions = button_row ();
         foreach (var button in new Gtk.Widget[] { upload_button, download_button, templates_button,
                                                   restore_button, notes_button }) {
-            actions.pack_start (button, false, false, 0);
+            Ui.pack (actions, button);
         }
-        actions.pack_end (refresh, false, false, 0);
-        actions.pack_end (delete_button, false, false, 0);
+        Ui.pack_end (actions, refresh);
+        Ui.pack_end (actions, delete_button);
 
         progress = new Gtk.ProgressBar ();
         progress.show_text = true;
@@ -197,30 +196,34 @@ public class StorageWindow : Gtk.Window {
             }
         });
         var progress_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        progress_row.pack_start (progress, true, true, 0);
-        progress_row.pack_start (cancel, false, false, 0);
-        progress_row.no_show_all = true;
+        Ui.pack (progress_row, progress, true);
+        Ui.pack (progress_row, cancel);
+        progress_row.visible = false;
         progress.notify["visible"].connect (() => progress_row.visible = progress.visible);
         progress_row.show ();
         cancel.show ();
 
         var right = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
         var top = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        top.pack_start (Dialogs.key_label ("Show"), false, false, 0);
-        top.pack_start (content_combo, false, false, 0);
-        right.pack_start (top, false, false, 0);
+        Ui.pack (top, Dialogs.key_label ("Show"));
+        Ui.pack (top, content_combo);
+        Ui.pack (right, top);
         volume_busy = new Busy (scrolled (volume_view));
-        right.pack_start (volume_busy, true, true, 0);
-        right.pack_start (progress_row, false, false, 0);
-        right.pack_start (actions, false, false, 0);
+        Ui.pack (right, volume_busy, true);
+        Ui.pack (right, progress_row);
+        Ui.pack (right, actions);
 
         var paned = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
         storage_busy = new Busy (scrolled (storage_view));
         var left = storage_busy;
         left.width_request = 300;
-        paned.pack1 (left, false, false);
-        paned.pack2 (right, true, false);
-        paned.border_width = 8;
+        paned.start_child = left;
+        paned.resize_start_child = false;
+        paned.shrink_start_child = false;
+        paned.end_child = right;
+        paned.resize_end_child = true;
+        paned.shrink_end_child = false;
+        Ui.border (paned, 8);
         return paned;
     }
 
@@ -423,7 +426,7 @@ public class StorageWindow : Gtk.Window {
         all.set_filter_name ("All files");
         all.add_pattern ("*");
         chooser.add_filter (all);
-        var accepted = chooser.run () == Gtk.ResponseType.ACCEPT;
+        var accepted = Ui.run_native (chooser) == Gtk.ResponseType.ACCEPT;
         var file = chooser.get_file ();
         chooser.destroy ();
         if (!accepted || file == null) {
@@ -474,7 +477,7 @@ public class StorageWindow : Gtk.Window {
             return;
         }
         var dialog = new DownloadUrlDialog (this, api, node, content_type);
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             var url = dialog.url;
             var filename = dialog.filename;
             var checksum = dialog.checksum;
@@ -502,7 +505,7 @@ public class StorageWindow : Gtk.Window {
             return;
         }
         var dialog = new ApplianceDialog (this, api, node);
-        if (dialog.run () == Gtk.ResponseType.OK && dialog.template != null) {
+        if (Ui.run (dialog) == Gtk.ResponseType.OK && dialog.template != null) {
             var template = dialog.template;
             JsonValue? reply = null;
             Background.run ("aplinfo", () => { reply = api.download_appliance (node, storage, template); },
@@ -566,10 +569,10 @@ public class StorageWindow : Gtk.Window {
             var check = new Gtk.CheckButton.with_label ("Protected");
             check.active = protect;
             grid.add_wide (check, "A protected backup is never pruned and cannot be deleted until this is cleared");
-            dialog.get_content_area ().pack_start (grid, true, true, 0);
+            Ui.pack (dialog.get_content_area (), grid, true);
             Theme.decorate (dialog);
-            dialog.show_all ();
-            if (dialog.run () == Gtk.ResponseType.OK) {
+            dialog.present ();
+            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
                 var new_notes = view.buffer.text;
                 var new_protect = check.active ? 1 : 0;
                 Background.run ("backup-update", () => {
@@ -633,22 +636,22 @@ public class StorageWindow : Gtk.Window {
         gpt.tooltip_text = "Write an empty GPT partition table to an unused disk";
         gpt.clicked.connect (() => disk_action ("initgpt"));
         var wipe = new Gtk.Button.with_label ("Wipe Disk");
-        wipe.get_style_context ().add_class ("destructive-action");
+        wipe.add_css_class ("destructive-action");
         wipe.tooltip_text = "Erase the partition table and signatures of an unused disk";
         wipe.clicked.connect (() => disk_action ("wipe"));
-        var refresh = new Gtk.Button.from_icon_name ("view-refresh-symbolic", Gtk.IconSize.BUTTON);
+        var refresh = new Gtk.Button.from_icon_name ("view-refresh-symbolic");
         refresh.clicked.connect (load_disks);
         var actions = button_row ();
-        actions.pack_start (smart, false, false, 0);
-        actions.pack_start (gpt, false, false, 0);
-        actions.pack_end (refresh, false, false, 0);
-        actions.pack_end (wipe, false, false, 0);
+        Ui.pack (actions, smart);
+        Ui.pack (actions, gpt);
+        Ui.pack_end (actions, refresh);
+        Ui.pack_end (actions, wipe);
 
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-        box.border_width = 8;
+        Ui.border (box, 8);
         disk_busy = new Busy (scrolled (disk_view));
-        box.pack_start (disk_busy, true, true, 0);
-        box.pack_start (actions, false, false, 0);
+        Ui.pack (box, disk_busy, true);
+        Ui.pack (box, actions);
         return box;
     }
 
@@ -718,10 +721,10 @@ public class StorageWindow : Gtk.Window {
             view.buffer.text = text.str;
             var scroll = scrolled (view);
             scroll.set_size_request (720, 440);
-            dialog.get_content_area ().pack_start (scroll, true, true, 0);
+            Ui.pack (dialog.get_content_area (), scroll, true);
             Theme.decorate (dialog);
-            dialog.show_all ();
-            dialog.run ();
+            dialog.present ();
+            Ui.run (dialog);
             dialog.destroy ();
         });
     }
@@ -773,24 +776,24 @@ public class StorageWindow : Gtk.Window {
         var create = new Gtk.Button.with_label ("Create...");
         create.clicked.connect (create_pool);
         var remove = new Gtk.Button.with_label ("Remove...");
-        remove.get_style_context ().add_class ("destructive-action");
+        remove.add_css_class ("destructive-action");
         remove.clicked.connect (remove_pool);
-        var refresh = new Gtk.Button.from_icon_name ("view-refresh-symbolic", Gtk.IconSize.BUTTON);
+        var refresh = new Gtk.Button.from_icon_name ("view-refresh-symbolic");
         refresh.clicked.connect (load_pools);
         var actions = button_row ();
-        actions.pack_start (create, false, false, 0);
-        actions.pack_end (refresh, false, false, 0);
-        actions.pack_end (remove, false, false, 0);
+        Ui.pack (actions, create);
+        Ui.pack_end (actions, refresh);
+        Ui.pack_end (actions, remove);
 
         var top = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        top.pack_start (Dialogs.key_label ("Show"), false, false, 0);
-        top.pack_start (pool_kind, false, false, 0);
+        Ui.pack (top, Dialogs.key_label ("Show"));
+        Ui.pack (top, pool_kind);
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
-        box.border_width = 8;
-        box.pack_start (top, false, false, 0);
+        Ui.border (box, 8);
+        Ui.pack (box, top);
         pool_busy = new Busy (scrolled (pool_view));
-        box.pack_start (pool_busy, true, true, 0);
-        box.pack_start (actions, false, false, 0);
+        Ui.pack (box, pool_busy, true);
+        Ui.pack (box, actions);
         return box;
     }
 
@@ -844,7 +847,7 @@ public class StorageWindow : Gtk.Window {
     private void create_pool () {
         var kind = pool_kind.active_id ?? "zfs";
         var dialog = new CreatePoolDialog (this, api, node, kind);
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             var form = dialog.form ();
             var label = "Create %s %s".printf (kind, dialog.pool_name);
             JsonValue? reply = null;
@@ -884,13 +887,13 @@ public class StorageWindow : Gtk.Window {
         var wipe = new Gtk.CheckButton.with_label ("Wipe the disks it was made of");
         wipe.active = true;
         var area = dialog.get_message_area () as Gtk.Box;
-        area.pack_start (config, false, false, 0);
-        area.pack_start (wipe, false, false, 0);
+        Ui.pack (area, config);
+        Ui.pack (area, wipe);
         dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var ok = dialog.add_button ("Remove", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("destructive-action");
-        dialog.show_all ();
-        var answer = dialog.run ();
+        ok.add_css_class ("destructive-action");
+        dialog.present ();
+        var answer = Ui.run (dialog);
         var cleanup_config = config.active;
         var cleanup_disks = wipe.active;
         dialog.destroy ();
@@ -934,7 +937,7 @@ public class DownloadUrlDialog : Gtk.Dialog {
         set_default_size (560, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         ok = add_button ("Download", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         url_entry = new Gtk.Entry ();
         url_entry.placeholder_text = "https://";
@@ -942,8 +945,8 @@ public class DownloadUrlDialog : Gtk.Dialog {
         var query = new Gtk.Button.with_label ("Query URL");
         query.clicked.connect (query_url);
         var url_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        url_row.pack_start (url_entry, true, true, 0);
-        url_row.pack_start (query, false, false, 0);
+        Ui.pack (url_row, url_entry, true);
+        Ui.pack (url_row, query);
         grid.add_row ("URL", url_row);
         name_entry = new Gtk.Entry ();
         name_entry.changed.connect (validate);
@@ -962,9 +965,9 @@ public class DownloadUrlDialog : Gtk.Dialog {
         verify_check = new Gtk.CheckButton.with_label ("Verify the server's certificate");
         verify_check.active = true;
         grid.add_wide (verify_check);
-        get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
         validate ();
     }
 
@@ -1029,7 +1032,7 @@ public class ApplianceDialog : Gtk.Dialog {
         set_default_size (820, 520);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var ok = add_button ("Download", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         ok.sensitive = false;
 
         store = new Gtk.ListStore (5, typeof (string), typeof (string), typeof (string), typeof (string),
@@ -1061,17 +1064,17 @@ public class ApplianceDialog : Gtk.Dialog {
         search.placeholder_text = "Filter";
         search.search_changed.connect (() => filter.refilter ());
 
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
-        scroll.add (view);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
+        scroll.child = view;
         var box = get_content_area ();
         box.spacing = 6;
-        box.border_width = 8;
-        box.pack_start (search, false, false, 0);
+        Ui.border (box, 8);
+        Ui.pack (box, search);
         busy = new Busy (scroll);
-        box.pack_start (busy, true, true, 0);
+        Ui.pack (box, busy, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
 
         JsonValue[] rows = {};
         busy.fetch ("aplinfo", () => { rows = api.appliance_templates (node); }, (problem) => {
@@ -1128,7 +1131,7 @@ public class CreatePoolDialog : Gtk.Dialog {
         set_default_size (560, 460);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         ok = add_button ("Create", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
 
         var grid = new FormGrid ();
         name_entry = new Gtk.Entry ();
@@ -1161,10 +1164,10 @@ public class CreatePoolDialog : Gtk.Dialog {
         var desc = new Gtk.TreeViewColumn.with_attributes ("", new Gtk.CellRendererText (), "text", 2);
         desc.expand = true;
         disk_view.append_column (desc);
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
         scroll.height_request = 140;
-        scroll.add (disk_view);
+        scroll.child = disk_view;
         grid.add_row (kind == "zfs" ? "Disks" : "Disk", scroll, "Only disks with nothing on them are listed");
 
         if (kind == "zfs") {
@@ -1189,9 +1192,9 @@ public class CreatePoolDialog : Gtk.Dialog {
         add_storage.active = true;
         grid.add_wide (add_storage, "Define a storage with the same name, so guests can use it at once");
         message = grid.add_note ("");
-        get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
         validate ();
 
         JsonValue[] rows = {};

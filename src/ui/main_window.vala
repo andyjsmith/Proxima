@@ -57,7 +57,7 @@ private class PendingAction {
 
 public delegate void MenuCallback ();
 
-public class MainWindow : Gtk.Window {
+public class MainWindow : Gtk.Window, ShortcutHost {
     public const string APP_NAME = "Proxima";
     public const int PENDING_TIMEOUT = 45;
     public const int RENAME_TIMEOUT = 30;
@@ -119,16 +119,16 @@ public class MainWindow : Gtk.Window {
 
     private int normal_width;
     private int normal_height;
-    private bool maximized;
-    private bool fullscreen_state;
+    private bool was_maximized;
 
-    private Gtk.AccelGroup accels = new Gtk.AccelGroup ();
+    private Gtk.ShortcutController shortcuts = new Gtk.ShortcutController ();
     private Toolbar.Controls action_items = new Toolbar.Controls ();
     private Toolbar.Controls snapshot_items = new Toolbar.Controls ();
 
-    private Gtk.MenuBar menubar;
-    private Gtk.Toolbar toolbar;
+    private Ui.MenuBar menubar;
+    private Ui.ToolBar toolbar;
     private Gtk.HeaderBar? header_bar;
+    private Gtk.Label? subtitle;
     private Gtk.Paned paned;
     public Sidebar sidebar;
     public SplitView panes;
@@ -145,42 +145,42 @@ public class MainWindow : Gtk.Window {
     private StatusIndicator usb_icon;
     private StatusIndicator transfer_icon;
 
-    private Gtk.Menu disconnect_menu;
-    private Gtk.MenuItem disconnect_item;
-    private Gtk.MenuItem switch_protocol_item;
-    private Gtk.MenuItem ctrl_alt_del_item;
-    private Gtk.MenuItem send_key_item;
-    private Gtk.MenuItem screenshot_item;
-    private Gtk.MenuItem usb_menu_item;
-    private Gtk.Menu usb_menu;
-    private Gtk.MenuItem fullscreen_item;
-    private Gtk.CheckMenuItem all_monitors_item;
-    private Gtk.CheckMenuItem view_only_item;
-    private Gtk.CheckMenuItem auto_resize_item;
-    private Gtk.CheckMenuItem scaling_item;
-    private Gtk.MenuItem console_scale_item;
-    private Gtk.RadioMenuItem[] console_scale_items = {};
-    private Gtk.MenuItem codec_item;
-    private Gtk.RadioMenuItem[] codec_items = {};
-    private Gtk.MenuItem compression_item;
-    private Gtk.RadioMenuItem[] compression_items = {};
-    private Gtk.MenuItem effects_item;
-    private HashTable<string, Gtk.CheckMenuItem> effects_items =
-        new HashTable<string, Gtk.CheckMenuItem> (str_hash, str_equal);
-    private Gtk.MenuItem refresh_frame_item;
-    private Gtk.ToolButton popout_tb;
-    private Gtk.ToolButton fullscreen_tb;
-    private Gtk.MenuToolButton send_key_tb;
-    private Gtk.MenuItem agent_menu_item;
-    private HashTable<string, Gtk.MenuItem> agent_items = new HashTable<string, Gtk.MenuItem> (str_hash, str_equal);
-    private Gtk.CheckMenuItem summary_view_item;
-    private Gtk.MenuItem split_item;
-    private Gtk.MenuItem close_console_item;
+    private Ui.Menu disconnect_menu;
+    private Ui.MenuItem disconnect_item;
+    private Ui.MenuItem switch_protocol_item;
+    private Ui.MenuItem ctrl_alt_del_item;
+    private Ui.MenuItem send_key_item;
+    private Ui.MenuItem screenshot_item;
+    private Ui.MenuItem usb_menu_item;
+    private Ui.Menu usb_menu;
+    private Ui.MenuItem fullscreen_item;
+    private Ui.CheckMenuItem all_monitors_item;
+    private Ui.CheckMenuItem view_only_item;
+    private Ui.CheckMenuItem auto_resize_item;
+    private Ui.CheckMenuItem scaling_item;
+    private Ui.MenuItem console_scale_item;
+    private Ui.RadioMenuItem[] console_scale_items = {};
+    private Ui.MenuItem codec_item;
+    private Ui.RadioMenuItem[] codec_items = {};
+    private Ui.MenuItem compression_item;
+    private Ui.RadioMenuItem[] compression_items = {};
+    private Ui.MenuItem effects_item;
+    private HashTable<string, Ui.CheckMenuItem> effects_items =
+        new HashTable<string, Ui.CheckMenuItem> (str_hash, str_equal);
+    private Ui.MenuItem refresh_frame_item;
+    private Ui.ToolButton popout_tb;
+    private Ui.ToolButton fullscreen_tb;
+    private Ui.MenuToolButton send_key_tb;
+    private Ui.MenuItem agent_menu_item;
+    private HashTable<string, Ui.MenuItem> agent_items = new HashTable<string, Ui.MenuItem> (str_hash, str_equal);
+    private Ui.CheckMenuItem summary_view_item;
+    private Ui.MenuItem split_item;
+    private Ui.MenuItem close_console_item;
 
-    private Gtk.ToggleToolButton console_tool_item;
-    private Gtk.ToolButton split_item_tb;
-    private Gtk.ToggleToolButton tree_tool_item;
-    private Gtk.ToggleToolButton tasks_tool_item;
+    private Ui.ToggleToolButton console_tool_item;
+    private Ui.ToolButton split_item_tb;
+    private Ui.ToggleToolButton tree_tool_item;
+    private Ui.ToggleToolButton tasks_tool_item;
 
     private Theme.DarkModeWatcher dark_watcher;
 
@@ -192,31 +192,32 @@ public class MainWindow : Gtk.Window {
         // the size first means unmaximising lands on last session's size.
         normal_width = (int) config.get_int ("window_width");
         normal_height = (int) config.get_int ("window_height");
-        maximized = config.get_bool ("window_maximized");
+        was_maximized = config.get_bool ("window_maximized");
         set_default_size (normal_width, normal_height);
-        if (maximized) {
+        if (was_maximized) {
             maximize ();
         }
-        window_state_event.connect (on_window_state);
-        configure_event.connect (() => {
-            // get_size() reports the maximised size while maximised.
-            if (!maximized && !fullscreen_state) {
-                get_size (out normal_width, out normal_height);
+        // Fullscreen is a console mode, never what the app reopens as, so
+        // the flag keeps its last value meanwhile.
+        notify["maximized"].connect (() => {
+            if (!fullscreened) {
+                was_maximized = maximized;
             }
-            return false;
         });
-        delete_event.connect (() => {
+        close_request.connect (() => {
             shutdown ();
-            Gtk.main_quit ();
+            Ui.quit ();
             return false;
         });
-        realize.connect (() => apply_appearance ());
-        add_accel_group (accels);
+        ((Gtk.Widget) this).realize.connect (() => apply_appearance ());
+        // After whatever has the focus, so a console gets its keys first.
+        shortcuts.scope = Gtk.ShortcutScope.MANAGED;
+        ((Gtk.Widget) this).add_controller (shortcuts);
         // Clicking into another window must not grey the whole app out.
         Theme.keep_active (this);
 
         var root = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-        add (root);
+        child = root;
 
         // The menu bar first either way: with a header bar it goes inside
         // it, and GTK settles the titlebar when the window is created.
@@ -228,7 +229,7 @@ public class MainWindow : Gtk.Window {
         } else {
             embed_menubar_in_toolbar ();
         }
-        root.pack_start (toolbar, false, false, 0);
+        Ui.pack (root, toolbar);
 
         paned = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
         paned.position = (int) config.get_int ("sidebar_width");
@@ -269,7 +270,9 @@ public class MainWindow : Gtk.Window {
         sidebar.clone_requested.connect (clone_guest);
         sidebar.delete_requested.connect (delete_guest);
         sidebar.settings_requested.connect (open_guest_settings);
-        paned.pack1 (sidebar, false, false);
+        paned.start_child = sidebar;
+        paned.resize_start_child = false;
+        paned.shrink_start_child = false;
 
         panes = new SplitView ();
         panes.page_switched.connect (on_page_switched);
@@ -280,9 +283,11 @@ public class MainWindow : Gtk.Window {
         // Under an overlay, so the full screen bar floats over the console
         // without taking layout space from it.
         console_overlay = new Gtk.Overlay ();
-        console_overlay.add (panes);
-        paned.pack2 (console_overlay, true, false);
-        root.pack_start (paned, true, true, 0);
+        console_overlay.child = panes;
+        paned.end_child = console_overlay;
+        paned.resize_end_child = true;
+        paned.shrink_end_child = false;
+        Ui.pack (root, paned, true);
 
         fullscreen_control = new FullscreenController (
             this, console_overlay, () => current_console (),
@@ -292,15 +297,14 @@ public class MainWindow : Gtk.Window {
             snapshot_items, (which) => snapshot_action (which));
         fullscreen_control.entered.connect (() => panes.set_show_tabs (false));
         fullscreen_control.left.connect (() => panes.set_show_tabs (true));
-        key_press_event.connect ((event) => fullscreen_control.handle_key_press (event));
-        key_release_event.connect ((event) => fullscreen_control.handle_key_release (event));
+        fullscreen_control.watch_keys (this);
 
         task_feed = new TaskFeed (connections, (uint) int64.max (1, config.get_int ("task_refresh_seconds")));
         task_feed.closed.connect (() => set_toggle (tasks_tool_item, false));
-        root.pack_start (task_feed, false, false, 0);
+        Ui.pack (root, task_feed);
 
         statusbar_box = build_statusbar ();
-        root.pack_start (statusbar_box, false, false, 0);
+        Ui.pack (root, statusbar_box);
 
         // Alt-tabbing away must not leave a guest holding the keyboard.
         notify["is-active"].connect (() => {
@@ -329,10 +333,12 @@ public class MainWindow : Gtk.Window {
         context_changed ();
     }
 
-    public override void show_all () {
-        base.show_all ();
-        // Hidden after show_all, which would otherwise reveal it.
-        sidebar.visible = config.get ("sidebar_visible") == null || config.get_bool ("sidebar_visible");
+    public bool guest_shortcut (uint scancode) {
+        if (scancode == 0x1F) {  // S
+            Idle.add (() => { summary_view_item.active = !summary_view_item.active; return false; });
+            return true;
+        }
+        return fullscreen_control.handle_scancode (scancode);
     }
 
     // -- chrome ----------------------------------------------------------
@@ -340,27 +346,32 @@ public class MainWindow : Gtk.Window {
     /* The menus share the toolbar's row rather than taking one of their own.
      * Moved, not copied: two menu bars would disagree about what is enabled. */
     private void embed_menubar_in_toolbar () {
-        var holder = new Gtk.ToolItem ();
-        holder.add (menubar);
-        holder.get_style_context ().add_class ("toolbar-menus");
-        toolbar.insert (holder, 0);
-        toolbar.insert (new Gtk.SeparatorToolItem (), 1);
+        toolbar.prepend (new Gtk.Separator (Gtk.Orientation.VERTICAL));
+        toolbar.prepend (menubar);
     }
 
     private Gtk.HeaderBar build_header_bar () {
         var bar = new Gtk.HeaderBar ();
-        bar.show_close_button = true;
+        bar.show_title_buttons = true;
         // Stated rather than inherited: unset on Windows means no close button.
         bar.decoration_layout = ":minimize,maximize,close";
-        bar.title = APP_NAME;
+        var heading = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+        heading.valign = Gtk.Align.CENTER;
+        var name = new Gtk.Label (APP_NAME);
+        name.add_css_class ("title");
+        subtitle = new Gtk.Label (null);
+        subtitle.add_css_class ("subtitle");
+        heading.append (name);
+        heading.append (subtitle);
+        bar.title_widget = heading;
         bar.pack_start (menubar);
         return bar;
     }
 
-    private Gtk.MenuItem menu_item (Gtk.Menu menu, string label, owned MenuCallback callback, string? accel = null) {
-        var item = new Gtk.MenuItem.with_label (label);
+    private Ui.MenuItem menu_item (Ui.Menu menu, string label, owned MenuCallback callback, string? accel = null) {
+        var item = new Ui.MenuItem.with_label (label);
         MenuCallback handler = (owned) callback;
-        item.activate.connect (() => handler ());
+        item.chosen.connect (() => handler ());
         menu.append (item);
         if (accel != null) {
             add_accel (item, accel);
@@ -368,46 +379,52 @@ public class MainWindow : Gtk.Window {
         return item;
     }
 
-    private void add_accel (Gtk.Widget item, string accel) {
+    private void add_accel (Ui.MenuItem item, string accel) {
         uint key;
-        Gdk.ModifierType modifier;
-        Gtk.accelerator_parse (accel, out key, out modifier);
-        item.add_accelerator ("activate", accels, key, modifier, Gtk.AccelFlags.VISIBLE);
+        Gdk.ModifierType modifiers;
+        Gtk.accelerator_parse (accel, out key, out modifiers);
+        item.show_shortcut (key, modifiers);
+        shortcuts.add_shortcut (new Gtk.Shortcut (new Gtk.KeyvalTrigger (key, modifiers),
+                                                  new Gtk.CallbackAction (() => {
+            if (!item.sensitive) {
+                return false;
+            }
+            item.clicked ();
+            return true;
+        })));
     }
 
-    private Gtk.MenuBar build_menubar () {
-        var bar = new Gtk.MenuBar ();
+    private Ui.MenuBar build_menubar () {
+        var bar = new Ui.MenuBar ();
 
-        var file_menu = new Gtk.Menu ();
-        var file_item = new Gtk.MenuItem.with_mnemonic ("_File");
-        file_item.submenu = file_menu;
+        var file_menu = new Ui.Menu ();
+
         menu_item (file_menu, "Connect...", open_connect_dialog, "<Control>n");
         menu_item (file_menu, "New Virtual Machine...", () => create_guest (null, "qemu"), "<Control><Shift>n");
         menu_item (file_menu, "New Container...", () => create_guest (null, "lxc"));
         menu_item (file_menu, "Datacenter...", open_datacenter_selected);
-        file_menu.append (new Gtk.SeparatorMenuItem ());
+        file_menu.separate ();
         menu_item (file_menu, "Refresh Inventory", () => refresh (), "F5");
         menu_item (file_menu, "Preferences...", open_settings);
-        file_menu.append (new Gtk.SeparatorMenuItem ());
-        disconnect_menu = new Gtk.Menu ();
-        disconnect_item = new Gtk.MenuItem.with_label ("Disconnect");
+        file_menu.separate ();
+        disconnect_menu = new Ui.Menu ();
+        disconnect_item = new Ui.MenuItem.with_label ("Disconnect");
         disconnect_item.submenu = disconnect_menu;
         disconnect_item.sensitive = false;
         file_menu.append (disconnect_item);
         menu_item (file_menu, "Quit", quit);
-        bar.append (file_item);
+        bar.add_menu ("_File", file_menu);
 
-        var vm_menu = new Gtk.Menu ();
-        var vm_item = new Gtk.MenuItem.with_mnemonic ("_VM");
-        vm_item.submenu = vm_menu;
+        var vm_menu = new Ui.Menu ();
+
         menu_item (vm_menu, "Open Console", open_console_selected);
         switch_protocol_item = menu_item (vm_menu, "Reopen Console with VNC", switch_console_protocol);
         ctrl_alt_del_item = menu_item (vm_menu, "Send Ctrl+Alt+Del", () => send_key (Keys.CTRL_ALT_DEL));
-        send_key_item = new Gtk.MenuItem.with_label ("Send Key");
+        send_key_item = new Ui.MenuItem.with_label ("Send Key");
         send_key_item.submenu = Toolbar.send_key_menu ((keys) => send_key (keys));
         vm_menu.append (send_key_item);
         screenshot_item = menu_item (vm_menu, "Save Console Screenshot...", save_screenshot);
-        vm_menu.append (new Gtk.SeparatorMenuItem ());
+        vm_menu.separate ();
         foreach (unowned Actions.Action action in Actions.power_actions ()) {
             if (action.name == "resume") {
                 continue;  // shown on the Start entry when it applies
@@ -417,12 +434,12 @@ public class MainWindow : Gtk.Window {
             item.sensitive = false;
             action_items.add (name, item);
         }
-        vm_menu.append (new Gtk.SeparatorMenuItem ());
+        vm_menu.separate ();
         snapshot_items.add ("take", menu_item (vm_menu, "Take Snapshot...", () => snapshot_action ("take")));
         snapshot_items.add ("revert", menu_item (vm_menu, "Revert to Latest Snapshot",
                                                  () => snapshot_action ("revert")));
         snapshot_items.add ("manage", menu_item (vm_menu, "Manage Snapshots...", () => snapshot_action ("manage")));
-        vm_menu.append (new Gtk.SeparatorMenuItem ());
+        vm_menu.separate ();
         menu_item (vm_menu, "Hardware...", () => on_context_guest ("hardware"));
         menu_item (vm_menu, "Options...", () => on_context_guest ("options"));
         menu_item (vm_menu, "Firewall...", () => on_context_guest ("firewall"));
@@ -431,51 +448,47 @@ public class MainWindow : Gtk.Window {
         menu_item (vm_menu, "Migrate...", () => on_context_guest ("migrate"));
         menu_item (vm_menu, "Clone...", () => on_context_guest ("clone"));
         menu_item (vm_menu, "Convert to Template...", () => on_context_guest ("template"));
-        vm_menu.append (new Gtk.SeparatorMenuItem ());
-        usb_menu_item = new Gtk.MenuItem.with_label ("USB Devices");
-        usb_menu = new Gtk.Menu ();
+        vm_menu.separate ();
+        usb_menu_item = new Ui.MenuItem.with_label ("USB Devices");
+        usb_menu = new Ui.Menu ();
         usb_menu_item.submenu = usb_menu;
         // Filled as it opens, from the console in front at that moment.
-        usb_menu_item.activate.connect (rebuild_usb_menu);
+        usb_menu.opening.connect (rebuild_usb_menu);
         vm_menu.append (usb_menu_item);
-        vm_menu.append (new Gtk.SeparatorMenuItem ());
-        agent_menu_item = new Gtk.MenuItem.with_label ("Guest Agent");
-        var agent_menu = new Gtk.Menu ();
+        vm_menu.separate ();
+        agent_menu_item = new Ui.MenuItem.with_label ("Guest Agent");
+        var agent_menu = new Ui.Menu ();
         agent_menu_item.submenu = agent_menu;
         agent_items.insert ("info", menu_item (agent_menu, "OS Information", agent_os_info));
         agent_items.insert ("network", menu_item (agent_menu, "Network Interfaces", agent_network));
         agent_items.insert ("exec", menu_item (agent_menu, "Run Command...", agent_run_command));
-        agent_menu.append (new Gtk.SeparatorMenuItem ());
+        agent_menu.separate ();
         agent_items.insert ("ssh", menu_item (agent_menu, "Open SSH", () => open_remote ("ssh")));
         agent_items.insert ("rdp", menu_item (agent_menu, "Open RDP", () => open_remote ("rdp")));
         vm_menu.append (agent_menu_item);
-        bar.append (vm_item);
+        bar.add_menu ("_VM", vm_menu);
         foreach (var widget in new Gtk.Widget[] { switch_protocol_item, ctrl_alt_del_item, send_key_item,
                                                    screenshot_item, usb_menu_item }) {
             widget.sensitive = false;
         }
 
-        bar.append (build_view_menu ());
+        bar.add_menu ("Vie_w", build_view_menu ());
 
-        var help_menu = new Gtk.Menu ();
-        var help_item = new Gtk.MenuItem.with_mnemonic ("_Help");
-        help_item.submenu = help_menu;
+        var help_menu = new Ui.Menu ();
+
         menu_item (help_menu, "Check for Updates...", check_updates_now);
         menu_item (help_menu, "Open Log Folder", open_log_folder);
-        help_menu.append (new Gtk.SeparatorMenuItem ());
+        help_menu.separate ();
         menu_item (help_menu, "About", about);
-        bar.append (help_item);
+        bar.add_menu ("_Help", help_menu);
         return bar;
     }
 
     /* Console view controls, acting on the console tab in front. Entries
      * disable themselves for a protocol that does not support them. */
-    private Gtk.MenuItem build_view_menu () {
-        var menu = new Gtk.Menu ();
-        var item = new Gtk.MenuItem.with_mnemonic ("Vie_w");
-        item.submenu = menu;
-
-        summary_view_item = new Gtk.CheckMenuItem.with_label ("Summary");
+    private Ui.Menu build_view_menu () {
+        var menu = new Ui.Menu ();
+        summary_view_item = new Ui.CheckMenuItem.with_label ("Summary");
         summary_view_item.tooltip_text = "Show this guest's summary instead of its console";
         summary_view_item.sensitive = false;
         summary_view_item.toggled.connect (on_summary_toggled);
@@ -485,7 +498,7 @@ public class MainWindow : Gtk.Window {
         fullscreen_item = menu_item (menu, "Full Screen", () => fullscreen_control.toggle (),
                                      "<Control><Alt>Return");
         // "Monitors" because the ones it means are yours, not the guest's.
-        all_monitors_item = new Gtk.CheckMenuItem.with_label ("Use All Monitors");
+        all_monitors_item = new Ui.CheckMenuItem.with_label ("Use All Monitors");
         all_monitors_item.active = all_monitors_enabled ();
         all_monitors_item.toggled.connect (() => {
             if (updating_view_menu) {
@@ -495,17 +508,17 @@ public class MainWindow : Gtk.Window {
             config.save ();
         });
         menu.append (all_monitors_item);
-        menu.append (new Gtk.SeparatorMenuItem ());
+        menu.separate ();
 
         // Above the picture settings: it changes what the console does, and
         // it is the one entry somebody might want before handing over.
-        view_only_item = new Gtk.CheckMenuItem.with_label ("View Only");
+        view_only_item = new Ui.CheckMenuItem.with_label ("View Only");
         view_only_item.tooltip_text = "Watch without sending keyboard or mouse to the guest";
         view_only_item.toggled.connect (on_view_only_toggled);
         menu.append (view_only_item);
-        menu.append (new Gtk.SeparatorMenuItem ());
+        menu.separate ();
 
-        auto_resize_item = new Gtk.CheckMenuItem.with_label ("Auto-resize Guest");
+        auto_resize_item = new Ui.CheckMenuItem.with_label ("Auto-resize Guest");
         auto_resize_item.tooltip_text = "Requires spice-vdagent";
         auto_resize_item.toggled.connect (() => {
             var console = current_console ();
@@ -516,7 +529,7 @@ public class MainWindow : Gtk.Window {
         });
         menu.append (auto_resize_item);
 
-        scaling_item = new Gtk.CheckMenuItem.with_label ("Scale to Fit");
+        scaling_item = new Ui.CheckMenuItem.with_label ("Scale to Fit");
         scaling_item.toggled.connect (() => {
             var console = current_console ();
             if (!updating_view_menu && console != null) {
@@ -540,7 +553,7 @@ public class MainWindow : Gtk.Window {
         });
         console_scale_item.tooltip_text = "Draw the guest larger. On SPICE this asks the guest for fewer pixels, "
                                           + "which is also less to send";
-        menu.append (new Gtk.SeparatorMenuItem ());
+        menu.separate ();
 
         codec_item = radio_submenu (menu, "Video Codec", SpiceChoices.CODEC_LABELS, out codec_items, (index) => {
             var console = current_console ();
@@ -560,10 +573,10 @@ public class MainWindow : Gtk.Window {
 
         // Independent, so not radio buttons; read when a display channel is
         // made, so changing one rebuilds the console -- hence a submenu.
-        effects_item = new Gtk.MenuItem.with_label ("Bandwidth");
-        var effects_menu = new Gtk.Menu ();
+        effects_item = new Ui.MenuItem.with_label ("Bandwidth");
+        var effects_menu = new Ui.Menu ();
         for (int i = 0; i < SpiceChoices.EFFECT_NAMES.length; i++) {
-            var entry = new Gtk.CheckMenuItem.with_label ("Disable %s".printf (SpiceChoices.EFFECT_LABELS[i]));
+            var entry = new Ui.CheckMenuItem.with_label ("Disable %s".printf (SpiceChoices.EFFECT_LABELS[i]));
             entry.tooltip_text = "Asks the guest to drop this. Needs spice-vdagent in the guest, and reconnects "
                                  + "the console";
             var name = SpiceChoices.EFFECT_NAMES[i];
@@ -573,11 +586,11 @@ public class MainWindow : Gtk.Window {
         }
         effects_item.submenu = effects_menu;
         menu.append (effects_item);
-        menu.append (new Gtk.SeparatorMenuItem ());
+        menu.separate ();
 
         // One entry: none, side by side, stacked, and round again.
         split_item = menu_item (menu, "Split Side by Side", cycle_split);
-        menu.append (new Gtk.SeparatorMenuItem ());
+        menu.separate ();
         refresh_frame_item = menu_item (menu, "Refresh Framebuffer", () => {
             var console = current_console ();
             if (console != null) {
@@ -591,22 +604,21 @@ public class MainWindow : Gtk.Window {
                                                    close_console_item }) {
             widget.sensitive = false;
         }
-        return item;
+        return menu;
     }
 
     private delegate void IndexHandler (int index);
 
     /* Mutually exclusive options in a submenu. */
-    private Gtk.MenuItem radio_submenu (Gtk.Menu parent, string label, string[] options,
-                                        out Gtk.RadioMenuItem[] widgets, owned IndexHandler handler) {
-        var item = new Gtk.MenuItem.with_label (label);
-        var submenu = new Gtk.Menu ();
-        Gtk.RadioMenuItem[] made = {};
+    private Ui.MenuItem radio_submenu (Ui.Menu parent, string label, string[] options,
+                                        out Ui.RadioMenuItem[] widgets, owned IndexHandler handler) {
+        var item = new Ui.MenuItem.with_label (label);
+        var submenu = new Ui.Menu ();
+        Ui.RadioMenuItem[] made = {};
         IndexHandler chosen = (owned) handler;
-        unowned SList<Gtk.RadioMenuItem>? group = null;
+        var group = new GenericArray<Ui.RadioMenuItem> ();
         for (int i = 0; i < options.length; i++) {
-            var radio = new Gtk.RadioMenuItem.with_label (group, options[i]);
-            group = radio.get_group ();
+            var radio = new Ui.RadioMenuItem (group, options[i]);
             var index = i;
             radio.toggled.connect (() => {
                 if (!updating_view_menu && radio.active) {
@@ -622,48 +634,45 @@ public class MainWindow : Gtk.Window {
         return item;
     }
 
-    private Gtk.Toolbar build_toolbar () {
-        var bar = new Gtk.Toolbar ();
-        bar.toolbar_style = Gtk.ToolbarStyle.BOTH_HORIZ;
-        bar.icon_size = Gtk.IconSize.SMALL_TOOLBAR;
-
+    private Ui.ToolBar build_toolbar () {
+        var bar = new Ui.ToolBar ();
         // One toggle for console and summary: down is the console. With
         // nothing open it is also the way in.
-        console_tool_item = new Gtk.ToggleToolButton ();
+        console_tool_item = new Ui.ToggleToolButton ();
         console_tool_item.label = "Console";
         console_tool_item.icon_name = "video-display-symbolic";
         console_tool_item.is_important = true;
         console_tool_item.tooltip_text = "Switch between console and summary view";
         console_tool_item.sensitive = false;
         console_tool_item.toggled.connect (on_console_toggled);
-        bar.insert (console_tool_item, -1);
-        bar.insert (new Gtk.SeparatorToolItem (), -1);
+        bar.append (console_tool_item);
+        bar.separate ();
 
         Toolbar.add_power_buttons (bar, action_items, (name) => run_action_on_selection (name));
-        bar.insert (new Gtk.SeparatorToolItem (), -1);
+        bar.separate ();
         Toolbar.add_snapshot_buttons (bar, snapshot_items, (name) => snapshot_action (name));
-        bar.insert (new Gtk.SeparatorToolItem (), -1);
+        bar.separate ();
 
         popout_tb = Toolbar.tool_button ("Pop Out", "window-new-symbolic", "Open this console in its own window");
         popout_tb.clicked.connect (popout_console);
-        bar.insert (popout_tb, -1);
+        bar.append (popout_tb);
         split_item_tb = Toolbar.tool_button ("Split", "view-dual-symbolic", "Split Side by Side");
         split_item_tb.clicked.connect (cycle_split);
-        bar.insert (split_item_tb, -1);
+        bar.append (split_item_tb);
         fullscreen_tb = Toolbar.tool_button ("Full Screen", "view-fullscreen-symbolic",
                                              "Full screen (Ctrl+Alt+Enter)");
         fullscreen_tb.clicked.connect (() => fullscreen_control.toggle ());
-        bar.insert (fullscreen_tb, -1);
+        bar.append (fullscreen_tb);
         send_key_tb = Toolbar.send_key_button ((keys) => send_key (keys));
         send_key_tb.sensitive = false;
-        bar.insert (send_key_tb, -1);
+        bar.append (send_key_tb);
         foreach (var widget in new Gtk.Widget[] { popout_tb, fullscreen_tb }) {
             widget.sensitive = false;
         }
-        bar.insert (new Gtk.SeparatorToolItem (), -1);
+        bar.separate ();
 
         // Both panes are toggles that stay pressed while open.
-        tree_tool_item = new Gtk.ToggleToolButton ();
+        tree_tool_item = new Ui.ToggleToolButton ();
         tree_tool_item.label = "Tree";
         tree_tool_item.icon_name = "sidebar-show-symbolic";
         tree_tool_item.tooltip_text = "Show or hide the inventory tree";
@@ -676,9 +685,9 @@ public class MainWindow : Gtk.Window {
             config.set_bool ("sidebar_visible", tree_tool_item.active);
             config.save ();
         });
-        bar.insert (tree_tool_item, -1);
+        bar.append (tree_tool_item);
 
-        tasks_tool_item = new Gtk.ToggleToolButton ();
+        tasks_tool_item = new Ui.ToggleToolButton ();
         tasks_tool_item.label = "Tasks";
         tasks_tool_item.icon_name = "view-list-symbolic";
         tasks_tool_item.tooltip_text = "Show or hide the cluster task list";
@@ -692,11 +701,11 @@ public class MainWindow : Gtk.Window {
                 task_feed.close ();
             }
         });
-        bar.insert (tasks_tool_item, -1);
+        bar.append (tasks_tool_item);
         return bar;
     }
 
-    private void set_toggle (Gtk.ToggleToolButton item, bool active) {
+    private void set_toggle (Ui.ToggleToolButton item, bool active) {
         if (item.active == active) {
             return;
         }
@@ -707,15 +716,15 @@ public class MainWindow : Gtk.Window {
 
     private Gtk.Box build_statusbar () {
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        box.get_style_context ().add_class ("statusbar-box");
+        box.add_css_class ("statusbar-box");
         status_label_main = new Gtk.Label (null);
         status_label_main.xalign = 0;
         status_label_main.ellipsize = Pango.EllipsizeMode.END;
-        box.pack_start (status_label_main, true, true, 0);
+        Ui.pack (box, status_label_main, true);
 
         // A box of their own, so the spacing between icons is one knob.
         var strip = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4);
-        box.pack_start (strip, false, false, 0);
+        Ui.pack (box, strip);
         vdagent_icon = new StatusIndicator ("edit-paste-symbolic", "SPICE agent", true);
         qga_icon = new StatusIndicator ("application-x-executable-symbolic", "Guest agent");
         audio_icon = new StatusIndicator ("audio-volume-high-symbolic", "Audio", true);
@@ -725,7 +734,7 @@ public class MainWindow : Gtk.Window {
         transfer_icon = new StatusIndicator ("document-send-symbolic", "File drag and drop", true);
         foreach (var indicator in new StatusIndicator[] { vdagent_icon, qga_icon, audio_icon, mic_icon,
                                                           smartcard_icon, usb_icon, transfer_icon }) {
-            strip.pack_start (indicator, false, false, 0);
+            Ui.pack (strip, indicator);
             set_indicator (indicator, Support.UNSUPPORTED, indicator.label_text);
         }
         vdagent_icon.toggled.connect (() => toggle_switch ("clipboard", "clipboard sharing"));
@@ -737,11 +746,11 @@ public class MainWindow : Gtk.Window {
 
         protocol_label = new Gtk.Label (null);
         protocol_label.xalign = 1;
-        box.pack_start (protocol_label, false, false, 6);
+        Ui.pack (box, protocol_label, false, true, 6);
         connection_label = new Gtk.Label (null);
         connection_label.xalign = 1;
-        connection_label.get_style_context ().add_class ("dim");
-        box.pack_start (connection_label, false, false, 8);
+        connection_label.add_css_class ("dim");
+        Ui.pack (box, connection_label, false, true, 8);
         return box;
     }
 
@@ -777,7 +786,7 @@ public class MainWindow : Gtk.Window {
     // -- appearance ------------------------------------------------------
 
     public void apply_appearance () {
-        var dark = Theme.apply (config, this);
+        var dark = Theme.apply (config);
         sidebar.set_row_ypad (Theme.current_row_ypad ());
         sidebar.set_dark (dark);
         update_connection_label ();
@@ -796,7 +805,7 @@ public class MainWindow : Gtk.Window {
         }
         connection_label.label = text;
         if (header_bar != null) {
-            header_bar.subtitle = text;
+            subtitle.label = text;
         }
     }
 
@@ -807,7 +816,7 @@ public class MainWindow : Gtk.Window {
             apply_appearance ();
             sidebar.change_view_mode (SidebarViews.resolve (config.get_string ("tree_view")));
         });
-        dialog.run ();
+        Ui.run (dialog);
         task_feed.interval = (uint) int64.max (1, config.get_int ("task_refresh_seconds"));
         task_feed.restart ();
         var after = config.get_string ("font_backend") + "|" + config.get_string ("sw_decoders");
@@ -1382,7 +1391,7 @@ public class MainWindow : Gtk.Window {
             return;
         }
         var dialog = new CloneDialog (this, api, guest);
-        var response = dialog.run ();
+        var response = Ui.run (dialog);
         var name = dialog.clone_name;
         var vmid = dialog.clone_vmid;
         var target = dialog.target_node;
@@ -1460,7 +1469,7 @@ public class MainWindow : Gtk.Window {
         string label;
         if (kind == "qemu") {
             var dialog = new CreateVmDialog (this, api, node_name);
-            var response = dialog.run ();
+            var response = Ui.run (dialog);
             var spec = dialog.spec ();
             node = dialog.node;
             dialog.destroy ();
@@ -1471,7 +1480,7 @@ public class MainWindow : Gtk.Window {
             label = "Create VM %lld".printf (spec.vmid);
         } else {
             var dialog = new CreateCtDialog (this, api, node_name);
-            var response = dialog.run ();
+            var response = Ui.run (dialog);
             var spec = dialog.spec ();
             node = dialog.node;
             dialog.destroy ();
@@ -1549,7 +1558,7 @@ public class MainWindow : Gtk.Window {
 
     private void track_window (string id, Gtk.Window window) {
         management_windows.insert (id, window);
-        window.destroy.connect (() => management_windows.remove (id));
+        Ui.on_closed (window, () => management_windows.remove (id));
         window.present ();
     }
 
@@ -1614,7 +1623,7 @@ public class MainWindow : Gtk.Window {
         }
         var window = new StorageWindow (this, api, node_key.split ("/", 2)[1]);
         storage_windows.insert (node_key, window);
-        window.destroy.connect (() => storage_windows.remove (node_key));
+        Ui.on_closed (window, () => storage_windows.remove (node_key));
         window.present ();
     }
 
@@ -1649,7 +1658,7 @@ public class MainWindow : Gtk.Window {
             var dialog = new GuestOptionsDialog (this, api, guest, fresh);
             FormData? changes = null;
             string[] deleted = {};
-            while (dialog.run () == Gtk.ResponseType.OK) {
+            while (Ui.run (dialog) == Gtk.ResponseType.OK) {
                 var trouble = dialog.problem ();
                 if (trouble != null) {
                     error_dialog ("Cannot save", trouble);
@@ -1685,7 +1694,7 @@ public class MainWindow : Gtk.Window {
             return;
         }
         var dialog = new FirewallDialog (this, api, guest);
-        dialog.run ();
+        Ui.run (dialog);
         dialog.destroy ();
     }
 
@@ -1696,7 +1705,7 @@ public class MainWindow : Gtk.Window {
             return;
         }
         var dialog = new HardwareDialog (this, api, guest);
-        dialog.run ();
+        Ui.run (dialog);
         dialog.destroy ();
         refresh ();
     }
@@ -1708,7 +1717,7 @@ public class MainWindow : Gtk.Window {
             return;
         }
         var dialog = new BackupDialog (this, api, guest);
-        var response = dialog.run ();
+        var response = Ui.run (dialog);
         var storage = dialog.storage_id;
         var mode = dialog.mode;
         var compress = dialog.compress;
@@ -1746,7 +1755,7 @@ public class MainWindow : Gtk.Window {
             return;
         }
         var dialog = new GuestBackupsDialog (this, api, guest);
-        dialog.run ();
+        Ui.run (dialog);
         dialog.destroy ();
     }
 
@@ -1761,7 +1770,7 @@ public class MainWindow : Gtk.Window {
             }
         });
         var dialog = new RestoreDialog (this, api, node, volid, original, same);
-        var response = dialog.run ();
+        var response = Ui.run (dialog);
         var vmid = dialog.vmid;
         var overwrite = dialog.overwrite;
         var storage = dialog.storage_id;
@@ -1804,7 +1813,7 @@ public class MainWindow : Gtk.Window {
             return;
         }
         var dialog = new MigrateDialog (this, api, guest);
-        var response = dialog.run ();
+        var response = Ui.run (dialog);
         var target = dialog.target;
         var live = dialog.live;
         var storage = dialog.target_storage;
@@ -2205,15 +2214,12 @@ public class MainWindow : Gtk.Window {
     }
 
     private void rebuild_disconnect_menu () {
-        foreach (var child in disconnect_menu.get_children ()) {
-            disconnect_menu.remove (child);
-        }
+        disconnect_menu.clear ();
         var all = connections.all ();
         foreach (var connection in all) {
             var id = connection.id;
             menu_item (disconnect_menu, connection.label, () => disconnect_connection (id));
         }
-        disconnect_menu.show_all ();
         disconnect_item.sensitive = all.length > 0;
     }
 
@@ -2629,14 +2635,14 @@ public class MainWindow : Gtk.Window {
         }
         if (which == "manage") {
             var dialog = new SnapshotManager (this, api, guest);
-            dialog.run ();
+            Ui.run (dialog);
             dialog.destroy ();
             refresh_snapshot_state (guest);
             return;
         }
         if (which == "take") {
             var dialog = new TakeSnapshotDialog (this, guest);
-            var response = dialog.run ();
+            var response = Ui.run (dialog);
             var name = dialog.snapshot_name;
             var description = dialog.snapshot_description;
             var ram = dialog.include_ram;
@@ -3443,11 +3449,11 @@ public class MainWindow : Gtk.Window {
                                       + "them. VNC can be shared, at the cost of the clipboard, audio and guest "
                                       + "resize.", summary);
         dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        dialog.add_button ("Open with VNC", 2).get_style_context ().add_class ("suggested-action");
-        dialog.add_button ("Take Over", 1).get_style_context ().add_class ("destructive-action");
+        dialog.add_button ("Open with VNC", 2).add_css_class ("suggested-action");
+        dialog.add_button ("Take Over", 1).add_css_class ("destructive-action");
         dialog.set_default_response (Gtk.ResponseType.CANCEL);
         Theme.decorate (dialog);
-        var response = dialog.run ();
+        var response = Ui.run (dialog);
         dialog.destroy ();
         return response == 1 || response == 2 ? response : 0;
     }
@@ -3676,7 +3682,7 @@ public class MainWindow : Gtk.Window {
         panes.remove_page (tab);
         var window = new ConsoleWindow (this, console, guest);
         popouts.insert (key, window);
-        window.show_all ();
+        window.present ();
         after_tab_closed ();
         set_status ("%s: console popped out".printf (guest.label));
     }
@@ -3743,14 +3749,13 @@ public class MainWindow : Gtk.Window {
         }
         var chooser = new Gtk.FileChooserNative ("Save Console Screenshot", this, Gtk.FileChooserAction.SAVE,
                                                  "_Save", "_Cancel");
-        chooser.do_overwrite_confirmation = true;
         chooser.set_current_name ("%s.png".printf (console.title));
         var png = new Gtk.FileFilter ();
         png.set_filter_name ("PNG image");
         png.add_pattern ("*.png");
         chooser.add_filter (png);
-        var response = chooser.run ();
-        var path = chooser.get_filename ();
+        var response = Ui.run_native (chooser);
+        var path = Ui.chosen_path (chooser);
         chooser.destroy ();
         if (response != Gtk.ResponseType.ACCEPT || path == null) {
             return;
@@ -3789,7 +3794,7 @@ public class MainWindow : Gtk.Window {
 
     /* Saved per guest and applied by rebuilding: spice-gtk reads them when
      * a display channel is created. */
-    private void on_effect_toggled (Gtk.CheckMenuItem entry, string name) {
+    private void on_effect_toggled (Ui.CheckMenuItem entry, string name) {
         if (updating_view_menu) {
             return;
         }
@@ -4259,14 +4264,11 @@ public class MainWindow : Gtk.Window {
 
     /* Fill the VM menu's USB submenu from the console in front. */
     private void rebuild_usb_menu () {
-        foreach (var child in usb_menu.get_children ()) {
-            usb_menu.remove (child);
-        }
+        usb_menu.clear ();
         var console = current_console ();
         var usb = console != null ? console.usb_host () : null;
         if (usb == null) {
             usb_menu_note ("USB redirection needs a SPICE console");
-            usb_menu.show_all ();
             return;
         }
         var note = usb.usb_note ();
@@ -4278,7 +4280,7 @@ public class MainWindow : Gtk.Window {
                 usb_menu_note ("No USB devices are attached to this computer");
             }
             foreach (var device in devices) {
-                var item = new Gtk.CheckMenuItem.with_label (device.label);
+                var item = new Ui.CheckMenuItem.with_label (device.label);
                 updating_usb_menu = true;
                 item.active = device.connected;
                 updating_usb_menu = false;
@@ -4300,13 +4302,12 @@ public class MainWindow : Gtk.Window {
                 usb_menu_note (usb.usb_advice ());
             }
         }
-        usb_menu.append (new Gtk.SeparatorMenuItem ());
+        usb_menu.separate ();
         menu_item (usb_menu, "USB Devices...", () => open_usb_dialog ());
-        usb_menu.show_all ();
     }
 
     private void usb_menu_note (string text) {
-        var item = new Gtk.MenuItem.with_label (text);
+        var item = new Ui.MenuItem.with_label (text);
         item.sensitive = false;
         usb_menu.append (item);
     }
@@ -4340,10 +4341,10 @@ public class MainWindow : Gtk.Window {
             return;
         }
         var guest = console_guest (console);
-        var toplevel = console.get_toplevel () as Gtk.Window;
+        var toplevel = Ui.window_of (console);
         usb_dialog = new UsbDeviceDialog (toplevel ?? this, console, usb, guest != null ? guest.label : console.title);
         usb_dialog.status.connect ((text) => set_status (text));
-        usb_dialog.destroy.connect (() => usb_dialog = null);
+        Ui.on_closed (usb_dialog, () => usb_dialog = null);
     }
 
     private void on_console_usb (string key) {
@@ -4441,7 +4442,6 @@ public class MainWindow : Gtk.Window {
             } else {
                 panes.append (tab, label);
             }
-            tab.show_all ();
             summary.show_guest (guest, api_for_key (key));
             load_guest_notes (guest);
             tab.follow_guest_state (guest);
@@ -4559,7 +4559,6 @@ public class MainWindow : Gtk.Window {
             var label = new ConsoleTabLabel (node.name, "");
             label.close_requested.connect (() => close_node (node_key));
             panes.append (tab, label);
-            tab.show_all ();
             sync_node_tab_icon (tab, node);
             summary.show_node (node, api_for_key (node_key), guests_on (node));
         }
@@ -4935,34 +4934,34 @@ public class MainWindow : Gtk.Window {
         var dialog = new Gtk.Dialog.with_buttons (title, this, Gtk.DialogFlags.MODAL);
         dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var confirm = dialog.add_button (title, Gtk.ResponseType.OK);
-        confirm.get_style_context ().add_class ("destructive-action");
+        confirm.add_css_class ("destructive-action");
         confirm.sensitive = false;
         dialog.set_default_response (Gtk.ResponseType.CANCEL);
         dialog.set_default_size (460, -1);
         var content = dialog.get_content_area ();
         content.spacing = 8;
-        content.border_width = 12;
+        Ui.border (content, 12);
         var heading = new Gtk.Label (message);
         heading.xalign = 0;
         heading.wrap = true;
-        content.pack_start (heading, false, false, 0);
+        Ui.pack (content, heading);
         var ask = new Gtk.Label ("Type %s to confirm:".printf (expected));
         ask.xalign = 0;
-        ask.get_style_context ().add_class ("dim");
-        content.pack_start (ask, false, false, 0);
+        ask.add_css_class ("dim");
+        Ui.pack (content, ask);
         var entry = new Gtk.Entry ();
         entry.activates_default = true;
         entry.changed.connect (() => confirm.sensitive = entry.text.strip () == expected);
-        content.pack_start (entry, false, false, 0);
+        Ui.pack (content, entry);
         var purge_check = new Gtk.CheckButton.with_label ("Also remove from backup jobs and HA");
         purge_check.active = true;
         purge_check.tooltip_text = "Without this, a nightly backup job keeps trying to back up a guest that no "
                                    + "longer exists";
-        content.pack_start (purge_check, false, false, 0);
+        Ui.pack (content, purge_check);
         Theme.decorate (dialog);
-        dialog.show_all ();
+        dialog.present ();
         entry.grab_focus ();
-        var response = dialog.run ();
+        var response = Ui.run (dialog);
         purge = purge_check.active;
         var matched = entry.text.strip () == expected;
         dialog.destroy ();
@@ -4974,24 +4973,24 @@ public class MainWindow : Gtk.Window {
         var dialog = new Gtk.Dialog.with_buttons (title, this, Gtk.DialogFlags.MODAL);
         dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var ok = dialog.add_button (title, Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         dialog.set_default_response (Gtk.ResponseType.OK);
         dialog.set_default_size (460, -1);
         var content = dialog.get_content_area ();
         content.spacing = 6;
-        content.border_width = 12;
+        Ui.border (content, 12);
         var label = new Gtk.Label (message);
         label.xalign = 0;
-        content.pack_start (label, false, false, 0);
+        Ui.pack (content, label);
         var entry = new Gtk.Entry ();
         entry.activates_default = true;
         if (placeholder != "") {
             entry.placeholder_text = placeholder;
         }
-        content.pack_start (entry, false, false, 0);
+        Ui.pack (content, entry);
         Theme.decorate (dialog);
-        dialog.show_all ();
-        var response = dialog.run ();
+        dialog.present ();
+        var response = Ui.run (dialog);
         var text = entry.text.strip ();
         dialog.destroy ();
         return response == Gtk.ResponseType.OK && text != "" ? text : null;
@@ -5008,13 +5007,13 @@ public class MainWindow : Gtk.Window {
         view.editable = false;
         view.monospace = true;
         view.wrap_mode = Gtk.WrapMode.WORD_CHAR;
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.add (view);
-        dialog.get_content_area ().pack_start (scroll, true, true, 0);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.child = view;
+        Ui.pack (dialog.get_content_area (), scroll, true);
         Theme.decorate (dialog);
-        dialog.show_all ();
+        dialog.present ();
         set_status ("");
-        dialog.run ();
+        Ui.run (dialog);
         dialog.destroy ();
     }
 
@@ -5029,8 +5028,9 @@ public class MainWindow : Gtk.Window {
         dialog.program_name = APP_NAME;
         dialog.version = BuildConfig.VERSION;
         dialog.comments = "A desktop client for Proxmox VE.";
+        dialog.logo_icon_name = Icons.APP_ICON;
         Theme.decorate (dialog);
-        dialog.run ();
+        Ui.run_window (dialog);
         dialog.destroy ();
     }
 
@@ -5083,21 +5083,12 @@ public class MainWindow : Gtk.Window {
 
     // -- lifecycle -------------------------------------------------------
 
-    /* Fullscreen is a console mode, never what the app reopens as, so the
-     * maximised flag keeps its last non-fullscreen value meanwhile. */
-    private bool on_window_state (Gdk.EventWindowState event) {
-        var state = event.new_window_state;
-        fullscreen_state = (state & Gdk.WindowState.FULLSCREEN) != 0;
-        if (!fullscreen_state) {
-            maximized = (state & Gdk.WindowState.MAXIMIZED) != 0;
-        }
-        return false;
-    }
-
     private void save_layout () {
+        // GTK keeps these at the unmaximised size as the window is resized.
+        get_default_size (out normal_width, out normal_height);
         config.set_int ("window_width", normal_width);
         config.set_int ("window_height", normal_height);
-        config.set_bool ("window_maximized", maximized);
+        config.set_bool ("window_maximized", was_maximized);
         config.set_int ("sidebar_width", paned.position);
         config.save ();
     }
@@ -5143,7 +5134,7 @@ public class MainWindow : Gtk.Window {
     private void quit () {
         shutdown ();
         destroy ();
-        Gtk.main_quit ();
+        Ui.quit ();
     }
 }
 

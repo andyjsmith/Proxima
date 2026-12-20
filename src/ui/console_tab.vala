@@ -1,11 +1,8 @@
-/* Notebook tab labels.
- *
- * An EventBox rather than a Box: a Box has no GdkWindow, so a middle click
- * on the tab would never reach a handler. */
+/* Notebook tab labels. */
 
 namespace Proxima {
 
-public class ConsoleTabLabel : Gtk.EventBox {
+public class ConsoleTabLabel : Gtk.Box {
     public const int MAX_CHARS = 28;
 
     public signal void close_requested ();
@@ -19,39 +16,33 @@ public class ConsoleTabLabel : Gtk.EventBox {
     private string title = "";
 
     public ConsoleTabLabel (string title, string protocol) {
-        visible_window = false;
-        add_events (Gdk.EventMask.BUTTON_PRESS_MASK);
-        button_press_event.connect ((event) => {
-            // Middle click closes the tab, as in every browser.
-            if (event.button == 2) {
-                close_requested ();
-                return true;
-            }
-            return false;
-        });
+        // Middle click closes the tab, as in every browser.
+        var middle = new Gtk.GestureClick ();
+        middle.button = Gdk.BUTTON_MIDDLE;
+        middle.released.connect (() => close_requested ());
+        add_controller (middle);
 
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4);
-        add (box);
-        icon = new Gtk.Image.from_icon_name ("video-display-symbolic", Gtk.IconSize.MENU);
-        box.pack_start (icon, false, false, 0);
+        append (box);
+        icon = new Gtk.Image.from_icon_name ("video-display-symbolic");
+        Ui.pack (box, icon);
 
         // No ellipsizing: an ellipsizing label reports a minimum width of
         // nothing, and the notebook shrinks it to "...".
         label = new Gtk.Label (null);
         this.title = fit (title);
         render ();
-        box.pack_start (label, false, false, 0);
+        Ui.pack (box, label);
         set_protocol (protocol);
 
         var close = new Gtk.Button ();
-        close.relief = Gtk.ReliefStyle.NONE;
+        close.has_frame = false;
         close.focus_on_click = false;
-        close.get_style_context ().add_class ("tab-close");
-        close.add (new Gtk.Image.from_icon_name ("window-close-symbolic", Gtk.IconSize.MENU));
+        close.add_css_class ("tab-close");
+        close.child = new Gtk.Image.from_icon_name ("window-close-symbolic");
         close.tooltip_text = "Close";
         close.clicked.connect (() => close_requested ());
-        box.pack_start (close, false, false, 0);
-        show_all ();
+        Ui.pack (box, close);
     }
 
     /* Trim only genuinely long names; the tooltip keeps the full one. */
@@ -115,7 +106,7 @@ public class ConsoleTabLabel : Gtk.EventBox {
             tooltip = "No console open";
         }
         if (name != icon_name) {
-            icon.set_from_icon_name (name, Gtk.IconSize.MENU);
+            icon.set_from_icon_name (name);
             icon_name = name;
         }
         icon.tooltip_text = tooltip;

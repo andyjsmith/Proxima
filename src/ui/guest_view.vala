@@ -36,6 +36,9 @@ public class GuestView : Gtk.Widget {
     /* The size, in guest pixels, that would fill the widget. */
     public signal void size_wanted (int width, int height);
     public signal void grab_changed ();
+    /* Ctrl+Alt and another key: true if the window has a use for it, and the
+     * guest then never sees that key. */
+    public signal bool shortcut (uint scancode);
 
     private bool _fit = true;
     public bool fit { get { return _fit; } set { _fit = value; relayout (); } }
@@ -63,6 +66,12 @@ public class GuestView : Gtk.Widget {
                 update_cursor ();
             }
         }
+    }
+    private bool _stale_picture = false;
+    /* Draw what is there in grey: the session behind it has ended. */
+    public bool stale_picture {
+        get { return _stale_picture; }
+        set { _stale_picture = value; queue_draw (); }
     }
     public bool keyboard_grabbed { get; private set; }
     public bool pointer_grabbed { get; private set; }
@@ -123,6 +132,11 @@ public class GuestView : Gtk.Widget {
             last_x = x;
             last_y = y;
             on_motion (x, y);
+            // Pointing at a console is enough to type into it, though not
+            // from a window somebody is using for something else.
+            if (window != null && window.is_active) {
+                grab_focus ();
+            }
             update_grab ();
         });
         motion.leave.connect (() => {
@@ -255,6 +269,9 @@ public class GuestView : Gtk.Widget {
         } else if (viewport.width * scale < area_width) {
             filter = Gsk.ScalingFilter.TRILINEAR;
         }
+        if (stale_picture) {
+            push_grey (snapshot);
+        }
         snapshot.append_scaled_texture (texture, filter, rect (viewport.x, viewport.y, viewport.width,
                                                                viewport.height));
         if (relative && !cursor_hidden && cursor_image != null) {
@@ -265,6 +282,28 @@ public class GuestView : Gtk.Widget {
                                                          cursor_image.get_width () * factor_x,
                                                          cursor_image.get_height () * factor_y));
         }
+        if (stale_picture) {
+            snapshot.pop ();
+        }
+    }
+
+    /* Everything until the matching pop in dimmed greyscale, weighted as the
+     * eye weighs the colours. */
+    public static void push_grey (Gtk.Snapshot snapshot) {
+        const float DIM = 0.45f;
+        float[] weights = { 0.299f * DIM, 0.587f * DIM, 0.114f * DIM };
+        var matrix = Graphene.Matrix ();
+        matrix.init_from_float ({ weights[0], weights[0], weights[0], 0, weights[1], weights[1], weights[1], 0,
+                                  weights[2], weights[2], weights[2], 0, 0, 0, 0, 1 });
+        var offset = Graphene.Vec4 ();
+        offset.init (0, 0, 0, 0);
+        snapshot.push_color_matrix (matrix, offset);
+    }
+
+    /* The picture as the guest sent it, at the guest's own size. */
+    public Gdk.Texture? picture () {
+        refresh_texture ();
+        return texture;
     }
 
     private static Graphene.Rect rect (double x, double y, double width, double height) {
@@ -489,6 +528,10 @@ public class GuestView : Gtk.Widget {
 
     private void feed_key (uint scancode, bool pressed) {
         if (pressed) {
+            if (Scancodes.CONTROL_L in keys_down && Scancodes.ALT_L in keys_down && !(scancode in keys_down)
+                && shortcut (scancode)) {
+                return;
+            }
             keys_down.add (scancode);
         } else if (!keys_down.remove (scancode)) {
             return;

@@ -1,11 +1,9 @@
 /* A VNC console over Proxmox's websocket proxy.
  *
  * The RFB client (console/rfb.vala) decodes into a 32bpp framebuffer on its
- * own thread; this wraps that memory in a cairo surface for each frame,
+ * own thread; this copies that memory into a texture for each frame drawn,
  * under the client's framebuffer lock, so the picture and the pointer mapping
- * always read one geometry. A guest that changes resolution swaps the buffer
- * on the RFB thread; wrapping at draw time rather than keeping a surface
- * means there is no window in which the two disagree. */
+ * always read one geometry. */
 
 namespace Proxima {
 
@@ -36,6 +34,23 @@ namespace ConsoleScale {
     }
 }
 
+/* Where the picture goes: the console paints it, this only asks. */
+private class VncArea : Gtk.Widget {
+    public delegate void Painter (Gtk.Snapshot snapshot);
+    private Painter painter;
+
+    public VncArea (owned Painter painter) {
+        this.painter = (owned) painter;
+        focusable = true;
+        hexpand = true;
+        vexpand = true;
+    }
+
+    public override void snapshot (Gtk.Snapshot snapshot) {
+        painter (snapshot);
+    }
+}
+
 public class VncConsole : ConsoleView {
     private RfbClient? client;
     private string url;
@@ -58,7 +73,9 @@ public class VncConsole : ConsoleView {
     private int request_w = -2;
     private int request_h = -2;
 
-    private Gtk.DrawingArea area;
+    private VncArea area;
+    private double pointer_x;
+    private double pointer_y;
     private Gtk.ScrolledWindow scroller;
     private ConsoleStatusPanel panel;
 
@@ -73,40 +90,58 @@ public class VncConsole : ConsoleView {
         this.console_scale = ConsoleScale.clamp (console_scale);
         no_input = view_only;
 
-        area = new Gtk.DrawingArea ();
-        area.can_focus = true;
-        area.hexpand = true;
-        area.vexpand = true;
-        area.add_events (Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
-                         | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK
-                         | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.KEY_PRESS_MASK
-                         | Gdk.EventMask.KEY_RELEASE_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
-                         | Gdk.EventMask.FOCUS_CHANGE_MASK);
-        area.draw.connect (on_draw);
-        area.button_press_event.connect (on_button);
-        area.button_release_event.connect (on_button);
-        area.motion_notify_event.connect (on_motion);
-        area.scroll_event.connect (on_scroll);
-        area.key_press_event.connect (on_key);
-        area.key_release_event.connect (on_key);
-        area.enter_notify_event.connect (() => { area.grab_focus (); return false; });
+        area = new VncArea (on_draw);
+        var motion = new Gtk.EventControllerMotion ();
+        motion.enter.connect ((x, y) => {
+            on_motion (x, y);
+            var window = Ui.window_of (this);
+            if (window != null && window.is_active) {
+                area.grab_focus ();
+            }
+        });
+        motion.motion.connect (on_motion);
+        area.add_controller (motion);
+        // One controller sees every button, however many are down at once.
+        var buttons = new Gtk.EventControllerLegacy ();
+        buttons.event.connect (on_button);
+        area.add_controller (buttons);
+        var wheel = new Gtk.EventControllerScroll (Gtk.EventControllerScrollFlags.BOTH_AXES);
+        wheel.scroll.connect (on_scroll);
+        area.add_controller (wheel);
+        // Swallowed, so GTK does not also move the focus on Tab or fire
+        // mnemonics while the guest has the keyboard.
+        var keys = new Gtk.EventControllerKey ();
+        keys.key_pressed.connect ((keyval) => on_key (keyval, true));
+        keys.key_released.connect ((keyval) => { on_key (keyval, false); });
+        area.add_controller (keys);
 
         // In a scroller so a picture magnified past the tab stays reachable.
         // Overlay scrolling, because a scrollbar that takes space shrinks the
         // viewport, changes the fit, and can decide whether it was needed: a
         // loop with nothing to settle it.
-        scroller = new Gtk.ScrolledWindow (null, null);
+        scroller = new Gtk.ScrolledWindow ();
         scroller.set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
         scroller.overlay_scrolling = true;
-        scroller.add (area);
-        scroller.size_allocate.connect (() => update_canvas ());
+        scroller.child = area;
+        // The room available changes with the window. Answered after the
+        // layout that changed it, not in the middle of it.
+        foreach (var adjustment in new Gtk.Adjustment[] { scroller.hadjustment, scroller.vadjustment }) {
+            adjustment.notify["page-size"].connect (() => {
+                Idle.add (() => {
+                    if (!closed) {
+                        update_canvas ();
+                    }
+                    return false;
+                });
+            });
+        }
 
         var overlay = new Gtk.Overlay ();
-        overlay.add (scroller);
+        overlay.child = scroller;
         panel = new ConsoleStatusPanel ();
         panel.reconnect.connect (() => reconnect_requested ());
         overlay.add_overlay (panel);
-        pack_start (overlay, true, true, 0);
+        Ui.pack (this, overlay, true);
         panel.show_message (CONNECTING_TITLE, "Opening the console session.", CONNECTING_ICON, false, null, true);
 
         report ("connecting...");
@@ -158,10 +193,7 @@ public class VncConsole : ConsoleView {
             made.status.connect ((text) => Idle.add (() => { report (text); return false; }));
             made.failed.connect ((text) => Idle.add (() => { report ("error: " + text); return false; }));
             made.bell.connect (() => Idle.add (() => {
-                var window = get_toplevel ().get_window ();
-                if (window != null) {
-                    window.beep ();
-                }
+                get_display ().beep ();
                 return false;
             }));
             made.closed.connect ((reason) => Idle.add (() => { on_closed (reason); return false; }));
@@ -223,8 +255,8 @@ public class VncConsole : ConsoleView {
      * scroller: the area is the canvas, made as large as the picture, so
      * measuring against it would be measuring against the answer. */
     private double fit_scale (int guest_w, int guest_h) {
-        var view_w = scroller.get_allocated_width ();
-        var view_h = scroller.get_allocated_height ();
+        var view_w = scroller.get_width ();
+        var view_h = scroller.get_height ();
         if (guest_w == 0 || guest_h == 0 || view_w <= 1 || view_h <= 1) {
             return 1.0;
         }
@@ -246,14 +278,13 @@ public class VncConsole : ConsoleView {
             return;
         }
         scale = fit_scale (guest_w, guest_h) * console_scale / 100.0;
-        offset_x = double.max (0, (area.get_allocated_width () - guest_w * scale) / 2);
-        offset_y = double.max (0, (area.get_allocated_height () - guest_h * scale) / 2);
+        offset_x = double.max (0, (area.get_width () - guest_w * scale) / 2);
+        offset_y = double.max (0, (area.get_height () - guest_h * scale) / 2);
     }
 
     /* Ask for as much room as the picture needs, and no more. A request the
      * viewport can already satisfy is not made at all (-1); only a zoom past
-     * the viewport makes the area the bigger thing. Only set on change: this
-     * runs from the scroller's own size-allocate. */
+     * the viewport makes the area the bigger thing. Only set on change. */
     private void update_canvas () {
         int guest_w, guest_h;
         guest_size (out guest_w, out guest_h);
@@ -263,8 +294,8 @@ public class VncConsole : ConsoleView {
         var scale = fit_scale (guest_w, guest_h) * console_scale / 100.0;
         var want_w = (int) Math.ceil (guest_w * scale);
         var want_h = (int) Math.ceil (guest_h * scale);
-        var w = want_w > scroller.get_allocated_width () ? want_w : -1;
-        var h = want_h > scroller.get_allocated_height () ? want_h : -1;
+        var w = want_w > scroller.get_width () ? want_w : -1;
+        var h = want_h > scroller.get_height () ? want_h : -1;
         if (w != request_w || h != request_h) {
             request_w = w;
             request_h = h;
@@ -272,36 +303,33 @@ public class VncConsole : ConsoleView {
         }
     }
 
-    private bool on_draw (Cairo.Context context) {
+    private void on_draw (Gtk.Snapshot snapshot) {
         if (closed || client == null) {
-            return false;
+            return;
         }
-        client.lock_framebuffer ();
-        var width = client.width;
-        var height = client.height;
-        if (width > 0 && height > 0 && client.framebuffer.length >= width * height * 4) {
-            var surface = new Cairo.ImageSurface.for_data (client.framebuffer, Cairo.Format.RGB24, width, height,
-                                                           width * 4);
-            double scale, offset_x, offset_y;
-            scale_factors (width, height, out scale, out offset_x, out offset_y);
-            context.save ();
-            context.translate (offset_x, offset_y);
-            context.scale (scale, scale);
-            context.set_source_surface (surface, 0, 0);
-            // GOOD is bilinear; at non-integer scales NEAREST turns small
-            // text in the guest into noise.
-            ((Cairo.Pattern) context.get_source ()).set_filter (scale != 1.0 ? Cairo.Filter.GOOD
-                                                                              : Cairo.Filter.NEAREST);
-            context.paint ();
-            context.restore ();
-            surface.finish ();
+        var texture = picture ();
+        if (texture == null) {
+            return;
         }
-        client.unlock_framebuffer ();
-        if (!is_connected || pending) {
+        var width = texture.width;
+        var height = texture.height;
+        double scale, offset_x, offset_y;
+        scale_factors (width, height, out scale, out offset_x, out offset_y);
+        // Smoothed at non-integer scales, where NEAREST turns small text in
+        // the guest into noise.
+        var filter = scale == 1.0 ? Gsk.ScalingFilter.NEAREST
+                                  : (scale < 1.0 ? Gsk.ScalingFilter.TRILINEAR : Gsk.ScalingFilter.LINEAR);
+        var offline = !is_connected || pending;
+        if (offline) {
             // Stale or about to be: grey it so it does not read as live.
-            draw_offline_effect (context, area.get_allocated_width (), area.get_allocated_height ());
+            GuestView.push_grey (snapshot);
         }
-        return false;
+        var bounds = Graphene.Rect ();
+        bounds.init ((float) offset_x, (float) offset_y, (float) (width * scale), (float) (height * scale));
+        snapshot.append_scaled_texture (texture, filter, bounds);
+        if (offline) {
+            snapshot.pop ();
+        }
     }
 
     // -- the view menu -------------------------------------------------------
@@ -394,81 +422,71 @@ public class VncConsole : ConsoleView {
         last_y = guest_y;
     }
 
-    private bool on_button (Gdk.EventButton event) {
+    private bool on_button (Gdk.Event event) {
+        var type = event.get_event_type ();
+        if (type != Gdk.EventType.BUTTON_PRESS && type != Gdk.EventType.BUTTON_RELEASE) {
+            return false;
+        }
         if (client == null || view_only) {
             return false;
         }
         area.grab_focus ();
-        if (event.button > 7) {
+        var number = ((Gdk.ButtonEvent) event).get_button ();
+        if (number > 7) {
             return false;
         }
-        var bit = (uint8) (1 << (event.button - 1));
-        if (event.type == Gdk.EventType.BUTTON_PRESS) {
+        var bit = (uint8) (1 << (number - 1));
+        if (type == Gdk.EventType.BUTTON_PRESS) {
             button_mask |= bit;
-        } else if (event.type == Gdk.EventType.BUTTON_RELEASE) {
-            button_mask &= ~bit;
         } else {
-            return false;  // the synthetic double and triple clicks
+            button_mask &= ~bit;
         }
         int gx, gy;
-        widget_to_guest (event.x, event.y, out gx, out gy);
+        widget_to_guest (pointer_x, pointer_y, out gx, out gy);
         client.send_pointer (gx, gy, button_mask);
         return true;
     }
 
-    private bool on_motion (Gdk.EventMotion event) {
+    private void on_motion (double x, double y) {
+        pointer_x = x;
+        pointer_y = y;
         if (client == null || view_only) {
-            return false;
+            return;
         }
         int gx, gy;
-        widget_to_guest (event.x, event.y, out gx, out gy);
+        widget_to_guest (x, y, out gx, out gy);
         client.send_pointer (gx, gy, button_mask);
-        return true;
     }
 
     /* RFB models the wheel as buttons 4-7, pressed and released. */
-    private bool on_scroll (Gdk.EventScroll event) {
+    private bool on_scroll (double dx, double dy) {
         if (client == null || view_only) {
             return false;
         }
         int button;
-        if (event.direction == Gdk.ScrollDirection.SMOOTH) {
-            double dx, dy;
-            event.get_scroll_deltas (out dx, out dy);
-            if (dy < 0) {
-                button = 4;
-            } else if (dy > 0) {
-                button = 5;
-            } else if (dx < 0) {
-                button = 6;
-            } else if (dx > 0) {
-                button = 7;
-            } else {
-                return true;
-            }
+        if (dy < 0) {
+            button = 4;
+        } else if (dy > 0) {
+            button = 5;
+        } else if (dx < 0) {
+            button = 6;
+        } else if (dx > 0) {
+            button = 7;
         } else {
-            switch (event.direction) {
-            case Gdk.ScrollDirection.UP: button = 4; break;
-            case Gdk.ScrollDirection.DOWN: button = 5; break;
-            case Gdk.ScrollDirection.LEFT: button = 6; break;
-            case Gdk.ScrollDirection.RIGHT: button = 7; break;
-            default: return false;
-            }
+            return true;
         }
         int gx, gy;
-        widget_to_guest (event.x, event.y, out gx, out gy);
+        widget_to_guest (pointer_x, pointer_y, out gx, out gy);
         client.send_pointer (gx, gy, button_mask | (uint8) (1 << (button - 1)));
         client.send_pointer (gx, gy, button_mask);
         return true;
     }
 
-    private bool on_key (Gdk.EventKey event) {
+    private bool on_key (uint keyval, bool pressed) {
         if (client == null || view_only) {
             return false;
         }
-        client.send_key (event.keyval, event.type == Gdk.EventType.KEY_PRESS);
-        // Swallowed, so GTK does not also move the focus on Tab or fire
-        // mnemonics while the guest has the keyboard.
+        client.send_key (keyval, pressed);
         return true;
     }
 
@@ -506,20 +524,20 @@ public class VncConsole : ConsoleView {
 
     // -- lifecycle -----------------------------------------------------------
 
-    public override bool screenshot (string path) {
+    public override Gdk.Texture? picture () {
         if (client == null) {
-            return false;
+            return null;
         }
+        Gdk.Texture? texture = null;
         client.lock_framebuffer ();
-        var ok = false;
-        if (client.width > 0 && client.framebuffer.length >= client.width * client.height * 4) {
-            var surface = new Cairo.ImageSurface.for_data (client.framebuffer, Cairo.Format.RGB24, client.width,
-                                                           client.height, client.width * 4);
-            ok = surface.write_to_png (path) == Cairo.Status.SUCCESS;
-            surface.finish ();
+        var width = client.width;
+        var height = client.height;
+        if (width > 0 && height > 0 && client.framebuffer.length >= width * height * 4) {
+            texture = new Gdk.MemoryTexture (width, height, Gdk.MemoryFormat.B8G8R8X8,
+                                             new Bytes (client.framebuffer[0:width * height * 4]), width * 4);
         }
         client.unlock_framebuffer ();
-        return ok;
+        return texture;
     }
 
     public override void show_pending_state (string heading, string detail = "") {

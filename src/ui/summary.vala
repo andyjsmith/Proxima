@@ -7,52 +7,9 @@
 
 namespace Proxima {
 
-/* Holds the preview without letting it set the layout's floor. An image's
- * minimum size is its pixbuf's, so a large frame made the page wider than
- * the window and the picture could only ever ratchet larger. A small
- * minimum and the picture's natural size fixes that. */
-public class PreviewHolder : Gtk.Bin {
-    public const int MIN_HEIGHT = 180;
-
-    public override void get_preferred_width (out int minimum, out int natural) {
-        var child = get_child ();
-        int child_min = 0, child_natural = 1;
-        if (child != null) {
-            child.get_preferred_width (out child_min, out child_natural);
-        }
-        minimum = 1;
-        natural = int.max (1, child_natural);
-    }
-
-    public override void get_preferred_height (out int minimum, out int natural) {
-        var child = get_child ();
-        int child_min = 0, child_natural = 0;
-        if (child != null) {
-            child.get_preferred_height (out child_min, out child_natural);
-        }
-        minimum = 1;
-        natural = int.max (MIN_HEIGHT, child_natural);
-    }
-
-    public override void get_preferred_width_for_height (int height, out int minimum, out int natural) {
-        get_preferred_width (out minimum, out natural);
-    }
-
-    public override void get_preferred_height_for_width (int width, out int minimum, out int natural) {
-        get_preferred_height (out minimum, out natural);
-    }
-
-    public override void size_allocate (Gtk.Allocation allocation) {
-        set_allocation (allocation);
-        var child = get_child ();
-        if (child != null && child.visible) {
-            child.size_allocate (allocation);
-        }
-    }
-}
-
-public class GuestSummary : Gtk.ScrolledWindow {
+public class GuestSummary : Ui.ScrolledPage {
     public const int PREVIEW_WIDTH = 320;
+    public const int PREVIEW_HEIGHT = 180;
     public const int HEADING_ICON = 24;
 
     // Name, VMID, node and type are absent on purpose: the heading already
@@ -77,9 +34,6 @@ public class GuestSummary : Gtk.ScrolledWindow {
     private string? power_action_name = null;
     private uint detail_generation = 0;
     private string? detailed_key = null;
-    private Gdk.Pixbuf? preview = null;
-    private int preview_width = 0;
-    private int preview_budget = 0;
     private string? notes_key = null;
     private bool notes_dirty = false;
     private string notes_original = "";
@@ -90,11 +44,15 @@ public class GuestSummary : Gtk.ScrolledWindow {
     private Gtk.Label title;
     private Gtk.Label subtitle;
     private Gtk.Button console_button;
+    private Gtk.Image console_icon;
+    private Gtk.Label console_label;
     private Gtk.Button settings_button;
     private Gtk.Grid details_grid;
     private HashTable<string, Gtk.Label> values = new HashTable<string, Gtk.Label> (str_hash, str_equal);
     private Gtk.Box preview_box;
-    private Gtk.Image preview_image;
+    private Gtk.Frame preview_frame;
+    private Gtk.Picture preview_picture;
+    private Gtk.Image preview_blank;
     private Gtk.Label preview_note;
     private Gtk.Box notes_header;
     private Gtk.Label notes_status;
@@ -104,39 +62,39 @@ public class GuestSummary : Gtk.ScrolledWindow {
     private Gtk.TextBuffer notes_buffer;
 
     public GuestSummary () {
-        set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
-
         outer = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
-        outer.border_width = 14;
+        Ui.border (outer, 14);
 
         // Two columns and nothing above them: a full-width heading pushed
         // the picture down, wasting the tallest part of its space.
-        var columns = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 20);
-        outer.pack_start (columns, true, true, 0);
+        var columns = new Gtk.Grid ();
+        columns.column_spacing = 20;
+        Ui.pack (outer, columns, true);
 
         var left = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
-        columns.pack_start (left, false, false, 0);
+        left.vexpand = true;
+        columns.attach (left, 0, 0);
 
         var heading = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         status_icon = new Gtk.Image ();
-        heading.pack_start (status_icon, false, false, 0);
+        Ui.pack (heading, status_icon);
         title = new Gtk.Label (null);
         title.xalign = 0;
         title.set_markup ("<b>No guest selected</b>");
-        heading.pack_start (title, false, false, 0);
-        left.pack_start (heading, false, false, 0);
+        Ui.pack (heading, title);
+        Ui.pack (left, heading);
 
         subtitle = new Gtk.Label ("Select a guest in the sidebar.");
         subtitle.xalign = 0;
-        subtitle.get_style_context ().add_class ("dim");
-        left.pack_start (subtitle, false, false, 0);
+        subtitle.add_css_class ("dim");
+        Ui.pack (left, subtitle);
 
         // What you came to do, directly under the name.
         var actions = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         actions.halign = Gtk.Align.START;
         console_button = new Gtk.Button ();
-        console_button.always_show_image = true;
-        console_button.get_style_context ().add_class ("labelled-icon");
+        console_icon = Ui.icon_and_label (console_button, "video-display-symbolic", "Open Console");
+        console_label = (Gtk.Label) console_icon.get_next_sibling ();
         console_button.sensitive = false;
         console_button.clicked.connect (() => {
             if (power_action_name == null) {
@@ -146,16 +104,14 @@ public class GuestSummary : Gtk.ScrolledWindow {
                 power_action (power_action_name);
             }
         });
-        actions.pack_start (console_button, false, false, 0);
+        Ui.pack (actions, console_button);
 
-        settings_button = new Gtk.Button.with_label ("Edit settings");
-        settings_button.always_show_image = true;
-        settings_button.get_style_context ().add_class ("labelled-icon");
-        settings_button.image = new Gtk.Image.from_icon_name ("emblem-system-symbolic", Gtk.IconSize.BUTTON);
+        settings_button = new Gtk.Button ();
+        Ui.icon_and_label (settings_button, "emblem-system-symbolic", "Edit settings");
         settings_button.sensitive = false;
         settings_button.clicked.connect (() => edit_settings ());
-        actions.pack_start (settings_button, false, false, 0);
-        left.pack_start (actions, false, false, 0);
+        Ui.pack (actions, settings_button);
+        Ui.pack (left, actions);
 
         details_grid = new Gtk.Grid ();
         details_grid.row_spacing = 3;
@@ -163,24 +119,26 @@ public class GuestSummary : Gtk.ScrolledWindow {
         for (int row = 0; row < FIELD_KEYS.length; row++) {
             var name = new Gtk.Label (FIELD_LABELS[row]);
             name.xalign = 0;
-            name.get_style_context ().add_class ("summary-key");
+            name.add_css_class ("summary-key");
             var value = new Gtk.Label ("-");
             value.xalign = 0;
-            value.get_style_context ().add_class ("summary-value");
+            value.add_css_class ("summary-value");
             value.selectable = true;
             value.wrap = true;
+            value.natural_wrap_mode = Gtk.NaturalWrapMode.NONE;
             details_grid.attach (name, 0, row, 1, 1);
             details_grid.attach (value, 1, row, 1, 1);
             values.insert (FIELD_KEYS[row], value);
         }
-        left.pack_start (details_grid, false, false, 0);
+        Ui.pack (left, details_grid);
         // Under the details rather than along the bottom, where they pushed
         // the page taller than the window.
-        left.pack_start (build_notes (), true, true, 0);
+        Ui.pack (left, build_notes (), true);
 
         preview_box = build_preview ();
-        columns.pack_start (preview_box, true, true, 0);
-        add (outer);
+        preview_box.hexpand = true;
+        columns.attach (preview_box, 1, 0);
+        child = outer;
     }
 
     /* The guest's notes as Proxmox shows them. Proxima's own block is taken
@@ -193,37 +151,36 @@ public class GuestSummary : Gtk.ScrolledWindow {
         notes_header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         var label = new Gtk.Label ("Notes");
         label.xalign = 0;
-        label.get_style_context ().add_class ("summary-key");
-        notes_header.pack_start (label, false, false, 0);
+        label.add_css_class ("summary-key");
+        Ui.pack (notes_header, label);
 
         notes_status = new Gtk.Label (null);
         notes_status.xalign = 0;
-        notes_status.get_style_context ().add_class ("dim");
-        notes_header.pack_start (notes_status, false, false, 0);
+        notes_status.add_css_class ("dim");
+        Ui.pack (notes_header, notes_status);
 
-        // Hidden, not greyed, with nothing to save; no-show-all so the tab's
-        // show_all() does not bring them back.
+        // Hidden, not greyed, with nothing to save.
         notes_save = new Gtk.Button.with_label ("Save");
-        notes_save.no_show_all = true;
+        notes_save.visible = false;
         notes_save.clicked.connect (save_notes);
-        notes_header.pack_end (notes_save, false, false, 0);
+        Ui.pack_end (notes_header, notes_save);
 
         notes_revert = new Gtk.Button.with_label ("Revert");
-        notes_revert.no_show_all = true;
+        notes_revert.visible = false;
         notes_revert.clicked.connect (() => notes_buffer.text = notes_original);
-        notes_header.pack_end (notes_revert, false, false, 0);
+        Ui.pack_end (notes_header, notes_revert);
 
         // The row keeps the height it has with the buttons in it, so the
         // box below is not nudged down when an edit begins.
         int min, natural;
-        notes_save.get_preferred_height (out min, out natural);
+        notes_save.measure (Gtk.Orientation.VERTICAL, -1, out min, out natural, null, null);
         notes_header.set_size_request (-1, natural);
-        box.pack_start (notes_header, false, false, 0);
+        Ui.pack (box, notes_header);
 
-        var scroller = new Gtk.ScrolledWindow (null, null);
+        var scroller = new Gtk.ScrolledWindow ();
         scroller.set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
         scroller.set_size_request (-1, 110);
-        scroller.shadow_type = Gtk.ShadowType.IN;
+        scroller.has_frame = true;
         notes_view = new Gtk.TextView ();
         notes_view.wrap_mode = Gtk.WrapMode.WORD_CHAR;
         notes_view.left_margin = 6;
@@ -238,8 +195,8 @@ public class GuestSummary : Gtk.ScrolledWindow {
             show_notes_buttons (notes_dirty);
             notes_status.label = "";
         });
-        scroller.add (notes_view);
-        box.pack_start (scroller, true, true, 0);
+        scroller.child = notes_view;
+        Ui.pack (box, scroller, true);
         return box;
     }
 
@@ -251,7 +208,7 @@ public class GuestSummary : Gtk.ScrolledWindow {
         if (showing) {
             // Only ever grows, so hiding them cannot shrink the row back.
             int min, natural, width, height;
-            notes_save.get_preferred_height (out min, out natural);
+            notes_save.measure (Gtk.Orientation.VERTICAL, -1, out min, out natural, null, null);
             notes_header.get_size_request (out width, out height);
             if (natural > height) {
                 notes_header.set_size_request (-1, natural);
@@ -306,99 +263,60 @@ public class GuestSummary : Gtk.ScrolledWindow {
 
     private Gtk.Box build_preview () {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
-        box.valign = Gtk.Align.START;
 
+        preview_frame = new Gtk.Frame (null);
+        preview_frame.add_css_class ("summary-preview");
+        // As tall as its width makes it, and no taller than the page.
+        preview_frame.valign = Gtk.Align.START;
+        var sides = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+        preview_picture = new Gtk.Picture ();
+        preview_picture.can_shrink = true;
+        preview_picture.content_fit = Gtk.ContentFit.CONTAIN;
+        preview_picture.vexpand = true;
+        preview_blank = new Gtk.Image.from_icon_name ("video-display-symbolic");
+        preview_blank.pixel_size = 48;
+        preview_blank.set_size_request (PREVIEW_WIDTH, PREVIEW_HEIGHT);
+        sides.append (preview_picture);
+        sides.append (preview_blank);
+        preview_frame.child = sides;
         // Clicking the guest is the shortest way back to it.
-        var clickable = new Gtk.EventBox ();
-        clickable.visible_window = false;
-        clickable.add_events (Gdk.EventMask.BUTTON_PRESS_MASK);
-        clickable.button_press_event.connect ((event) => {
-            if (event.button != 1 || guest == null || !guest.has_console || guest.template) {
-                return false;
+        var click = new Gtk.GestureClick ();
+        click.released.connect (() => {
+            if (guest != null && guest.has_console && !guest.template) {
+                show_console ();
             }
-            show_console ();
-            return true;
         });
-
-        var frame = new Gtk.Frame (null);
-        frame.get_style_context ().add_class ("summary-preview");
-        var holder = new PreviewHolder ();
-        preview_image = new Gtk.Image ();
-        holder.add (preview_image);
-        frame.add (holder);
-        clickable.add (frame);
-        box.pack_start (clickable, false, false, 0);
-        frame.size_allocate.connect ((allocation) => {
-            if (preview == null) {
-                return;
-            }
-            // Only on a real change: setting an image inside size-allocate
-            // asks for another allocation.
-            var budget = height_budget ();
-            if ((allocation.width - preview_width).abs () < 8 && (budget - preview_budget).abs () < 8) {
-                return;
-            }
-            var width = allocation.width;
-            Idle.add (() => { rescale_preview (width); return false; });
-        });
+        preview_frame.add_controller (click);
+        box.append (preview_frame);
 
         preview_note = new Gtk.Label (null);
         preview_note.xalign = 0.5f;
-        preview_note.get_style_context ().add_class ("dim");
-        box.pack_start (preview_note, false, false, 0);
+        preview_note.add_css_class ("dim");
+        box.append (preview_note);
         show_placeholder ();
         return box;
     }
 
     private void show_placeholder (string note = "No picture yet") {
-        preview = null;
-        preview_width = 0;
-        preview_image.set_from_icon_name ("video-display-symbolic", Gtk.IconSize.DIALOG);
+        preview_picture.paintable = null;
+        show_picture (false);
         preview_note.label = note;
     }
 
-    public void set_preview (Gdk.Pixbuf? pixbuf) {
-        if (pixbuf == null || pixbuf.width <= 0 || pixbuf.height <= 0) {
+    private void show_picture (bool present) {
+        preview_picture.visible = present;
+        preview_blank.visible = !present;
+        preview_frame.vexpand = present;
+        preview_note.visible = !present;
+    }
+
+    public void set_preview (Gdk.Texture? texture) {
+        if (texture == null) {
             show_placeholder ();
             return;
         }
-        preview = pixbuf;
-        preview_width = 0;
-        preview_note.label = "";
-        var width = preview_image.get_allocated_width ();
-        rescale_preview (width > 1 ? width : PREVIEW_WIDTH);
-    }
-
-    /* The tallest the picture may be and still fit the visible page,
-     * measured against the scroller's own height -- the content's is free
-     * to grow, which is the runaway this stops. */
-    private int height_budget () {
-        var visible = get_allocated_height ();
-        if (visible <= 1) {
-            return 0;
-        }
-        var chrome = 2 * (int) outer.border_width;
-        if (preview_note.visible) {
-            int min, natural;
-            preview_note.get_preferred_height (out min, out natural);
-            chrome += natural + preview_box.spacing;
-        }
-        return int.max (PreviewHolder.MIN_HEIGHT, visible - chrome);
-    }
-
-    private void rescale_preview (int width) {
-        if (preview == null || width < 16) {
-            return;
-        }
-        preview_width = width;
-        var budget = preview_budget = height_budget ();
-        var height = int.max (1, (int) (preview.height * (double) width / preview.width));
-        if (budget > 0 && height > budget) {
-            // Fit the height and let the picture be narrower than the column.
-            height = budget;
-            width = int.max (16, (int) (preview.width * (double) height / preview.height));
-        }
-        preview_image.set_from_pixbuf (preview.scale_simple (width, height, Gdk.InterpType.BILINEAR));
+        preview_picture.paintable = texture;
+        show_picture (true);
     }
 
     // -- the buttons under the heading -------------------------------------
@@ -426,12 +344,13 @@ public class GuestSummary : Gtk.ScrolledWindow {
     }
 
     private void set_button (string label, string icon_name, bool green = false) {
-        var image = new Gtk.Image.from_icon_name (icon_name, Gtk.IconSize.BUTTON);
+        console_icon.set_from_icon_name (icon_name);
         if (green) {
-            image.get_style_context ().add_class ("status-running");
+            console_icon.add_css_class ("status-running");
+        } else {
+            console_icon.remove_css_class ("status-running");
         }
-        console_button.image = image;
-        console_button.label = label;
+        console_label.label = label;
     }
 
     // -- what the guest is configured as -----------------------------------
@@ -499,18 +418,18 @@ public class GuestSummary : Gtk.ScrolledWindow {
             var row = FIELD_KEYS.length + offset;
             var name = new Gtk.Label (slots.length == 1 ? "Network device" : "Network device (%s)".printf (slot));
             name.xalign = 0;
-            name.get_style_context ().add_class ("summary-key");
+            name.add_css_class ("summary-key");
             var value = new Gtk.Label (text);
             value.xalign = 0;
-            value.get_style_context ().add_class ("summary-value");
+            value.add_css_class ("summary-value");
             value.selectable = true;
             value.wrap = true;
+            value.natural_wrap_mode = Gtk.NaturalWrapMode.NONE;
             details_grid.attach (name, 0, row, 1, 1);
             details_grid.attach (value, 1, row, 1, 1);
             net_widgets += name;
             net_widgets += value;
         }
-        details_grid.show_all ();
     }
 
     // -- population --------------------------------------------------------
@@ -554,7 +473,7 @@ public class GuestSummary : Gtk.ScrolledWindow {
         set_value ("tags", shown.tags);
 
         update_buttons (shown);
-        if (!shown.has_console && preview == null) {
+        if (!shown.has_console && preview_picture.paintable == null) {
             show_placeholder ("Guest is %s".printf (shown.status));
         }
 

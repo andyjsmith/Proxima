@@ -28,28 +28,28 @@ public class TrustCertificateDialog : Gtk.Dialog {
         var accept = add_button (mismatch ? "Trust the New Certificate" : "Trust This Server", TRUST);
         if (mismatch) {
             // The one case where the safe answer should be the easy one.
-            accept.get_style_context ().add_class ("destructive-action");
+            accept.add_css_class ("destructive-action");
             set_default_response (CANCEL);
         } else {
-            accept.get_style_context ().add_class ("suggested-action");
+            accept.add_css_class ("suggested-action");
             set_default_response (TRUST);
         }
         set_default_size (560, -1);
         var content = get_content_area ();
-        content.border_width = 12;
+        Ui.border (content, 12);
         content.spacing = 10;
-        content.pack_start (heading (host, port, mismatch), false, false, 0);
-        content.pack_start (facts (cert, expected, mismatch), false, false, 0);
+        Ui.pack (content, heading (host, port, mismatch));
+        Ui.pack (content, facts (cert, expected, mismatch));
         Theme.decorate (this);
-        show_all ();
+        present ();
     }
 
     private static Gtk.Box heading (string host, uint port, bool mismatch) {
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
-        var icon = new Gtk.Image.from_icon_name (mismatch ? "dialog-warning-symbolic" : "channel-secure-symbolic",
-                                                 Gtk.IconSize.DIALOG);
+        var icon = new Gtk.Image.from_icon_name (mismatch ? "dialog-warning-symbolic" : "channel-secure-symbolic");
+        icon.pixel_size = 48;
         icon.valign = Gtk.Align.START;
-        box.pack_start (icon, false, false, 0);
+        Ui.pack (box, icon);
 
         var text = new Gtk.Box (Gtk.Orientation.VERTICAL, 4);
         var title = new Gtk.Label (null);
@@ -58,7 +58,7 @@ public class TrustCertificateDialog : Gtk.Dialog {
         title.set_markup (mismatch ? "<b>The certificate for %s is not the one you trusted.</b>".printf (where)
                                    : "<b>%s has not been seen before.</b>".printf (where));
         title.wrap = true;
-        text.pack_start (title, false, false, 0);
+        Ui.pack (text, title);
 
         var detail = new Gtk.Label (mismatch
             ? "This happens when a certificate is renewed or replaced -- and it is also what somebody "
@@ -69,8 +69,8 @@ public class TrustCertificateDialog : Gtk.Dialog {
               + "interface shows the same value -- and it will be remembered for next time.");
         detail.xalign = 0;
         detail.wrap = true;
-        text.pack_start (detail, false, false, 0);
-        box.pack_start (text, true, true, 0);
+        Ui.pack (text, detail);
+        Ui.pack (box, text, true);
         return box;
     }
 
@@ -101,7 +101,7 @@ public class TrustCertificateDialog : Gtk.Dialog {
         for (int row = 0; row < labels.length; row++) {
             var caption = new Gtk.Label (labels[row]);
             caption.xalign = 1;
-            caption.get_style_context ().add_class ("dim");
+            caption.add_css_class ("dim");
             caption.valign = Gtk.Align.START;
             grid.attach (caption, 0, row, 1, 1);
 
@@ -112,7 +112,7 @@ public class TrustCertificateDialog : Gtk.Dialog {
             shown.wrap_mode = Pango.WrapMode.CHAR;  // a fingerprint has no words
             shown.hexpand = true;
             if (row == 0 || labels[row] == "Trusted before") {
-                shown.get_style_context ().add_class ("mono");
+                shown.add_css_class ("mono");
             }
             grid.attach (shown, 1, row, 1, 1);
         }
@@ -123,7 +123,7 @@ public class TrustCertificateDialog : Gtk.Dialog {
     public static bool ask (Gtk.Window? parent, string host, uint port, CertInfo cert, bool mismatch = false,
                             string expected = "") {
         var dialog = new TrustCertificateDialog (parent, host, port, cert, mismatch, expected);
-        var answer = dialog.run () == TRUST;
+        var answer = Ui.run (dialog) == TRUST;
         dialog.destroy ();
         return answer;
     }
@@ -151,18 +151,18 @@ public class LoginDialog : Gtk.Dialog {
 
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         connect_button = add_button ("Connect", Gtk.ResponseType.OK);
-        connect_button.get_style_context ().add_class ("suggested-action");
+        connect_button.add_css_class ("suggested-action");
         set_default_response (Gtk.ResponseType.OK);
         set_default_size (420, -1);
 
         var content = get_content_area ();
         content.spacing = 6;
-        content.border_width = 12;
+        Ui.border (content, 12);
 
         var grid = new Gtk.Grid ();
         grid.row_spacing = 6;
         grid.column_spacing = 10;
-        content.pack_start (grid, false, false, 0);
+        Ui.pack (content, grid);
 
         host_entry = entry_row (grid, 0, "Server", config.get_string ("host"),
                                 "pve.example.com  or  10.0.0.5:8006");
@@ -196,20 +196,20 @@ public class LoginDialog : Gtk.Dialog {
         save_check.tooltip_text = "Reconnect on startup. The password is stored "
             + (Secrets.is_secure () ? "encrypted for your Windows account."
                                     : "obfuscated, not encrypted, in the settings file.");
-        content.pack_start (save_check, false, false, 0);
+        Ui.pack (content, save_check);
 
         spinner = new Gtk.Spinner ();
         message = new Gtk.Label (null);
         message.xalign = 0;
         message.wrap = true;
         var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        row.pack_start (spinner, false, false, 0);
-        row.pack_start (message, true, true, 0);
-        content.pack_start (row, false, false, 0);
+        Ui.pack (row, spinner);
+        Ui.pack (row, message, true);
+        Ui.pack (content, row);
 
         response.connect (on_response);
         Theme.decorate (this);
-        show_all ();
+        present ();
         spinner.hide ();
 
         if (host_entry.text != "") {
@@ -220,7 +220,7 @@ public class LoginDialog : Gtk.Dialog {
     private static Gtk.Label caption (string text) {
         var label = new Gtk.Label (text);
         label.xalign = 1;
-        label.get_style_context ().add_class ("dim");
+        label.add_css_class ("dim");
         return label;
     }
 
@@ -387,7 +387,7 @@ public class LoginDialog : Gtk.Dialog {
         var dialog = new LoginDialog (parent, config);
         Connection? result = null;
         while (true) {
-            var answer = dialog.run ();
+            var answer = Ui.run (dialog);
             if (answer == Gtk.ResponseType.APPLY) {
                 result = dialog.connection;
                 break;

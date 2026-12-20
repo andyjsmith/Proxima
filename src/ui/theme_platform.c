@@ -9,7 +9,7 @@
 #include "theme_platform.h"
 
 #ifdef G_OS_WIN32
-#include <gdk/gdkwin32.h>
+#include <gdk/win32/gdkwin32.h>
 #include <windows.h>
 #include <dwmapi.h>
 
@@ -30,10 +30,10 @@ proxima_windows_prefers_dark (void)
 gboolean
 proxima_dark_titlebar (GtkWidget *window, gboolean dark)
 {
-    GdkWindow *gdk_window = gtk_widget_get_window (window);
-    if (gdk_window == NULL || !GDK_IS_WIN32_WINDOW (gdk_window))
+    GdkSurface *surface = gtk_native_get_surface (GTK_NATIVE (window));
+    if (surface == NULL || !GDK_IS_WIN32_SURFACE (surface))
         return FALSE;
-    HWND hwnd = gdk_win32_window_get_handle (gdk_window);
+    HWND hwnd = gdk_win32_surface_get_handle (surface);
     if (hwnd == NULL)
         return FALSE;
 

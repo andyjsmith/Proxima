@@ -110,20 +110,6 @@ done
 sed "s|$pixbuf/loaders|@BUNDLE_ROOT@/lib/gdk-pixbuf-2.0/2.10.0/loaders|g" \
     "$pixbuf/loaders.cache" > "$dist/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
 
-# Input-method modules, the same way: without a cache of its own GTK reads
-# the host's and loads modules built against the host's GTK.
-immodules="$syslib/gtk-3.0/3.0.0"
-if [ -f "$immodules/immodules.cache" ]; then
-    mkdir -p "$dist/lib/gtk-3.0/3.0.0/immodules"
-    for so in "$immodules/immodules/"*.so; do
-        [ -f "$so" ] || continue
-        cp "$so" "$dist/lib/gtk-3.0/3.0.0/immodules/"
-        collect "$so"
-    done
-    sed "s|$immodules/immodules|@BUNDLE_ROOT@/lib/gtk-3.0/3.0.0/immodules|g" \
-        "$immodules/immodules.cache" > "$dist/lib/gtk-3.0/3.0.0/immodules.cache"
-fi
-
 # TLS for the API and console connections comes from a GIO module.
 mkdir -p "$dist/lib/gio/modules"
 for module in libgiognutls.so libgioopenssl.so; do
@@ -143,8 +129,8 @@ for theme in Adwaita hicolor; do
 done
 mkdir -p "$dist/share/icons/hicolor/256x256/apps"
 cp "$here/proxima.png" "$dist/share/icons/hicolor/256x256/apps/proxima.png"
-gtk-update-icon-cache -q -f "$dist/share/icons/Adwaita" 2>/dev/null || true
-gtk-update-icon-cache -q -f "$dist/share/icons/hicolor" 2>/dev/null || true
+gtk4-update-icon-cache -q -f "$dist/share/icons/Adwaita" 2>/dev/null || true
+gtk4-update-icon-cache -q -f "$dist/share/icons/hicolor" 2>/dev/null || true
 
 # -- making it find its own libraries -----------------------------------------------
 
@@ -159,7 +145,7 @@ for so in "$dist"/lib/gstreamer-1.0/*.so "$dist"/lib/gio/modules/*.so; do
     [ -f "$so" ] && patchelf --set-rpath '$ORIGIN/../..' "$so"
 done
 patchelf --set-rpath '$ORIGIN/../../lib' "$dist/libexec/gstreamer-1.0/gst-plugin-scanner"
-for so in "$dist"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so "$dist"/lib/gtk-3.0/3.0.0/immodules/*.so; do
+for so in "$dist"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so; do
     [ -f "$so" ] && patchelf --set-rpath '$ORIGIN/../../..' "$so"
 done
 

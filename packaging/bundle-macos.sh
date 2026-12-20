@@ -169,8 +169,8 @@ for theme in Adwaita hicolor; do
 done
 mkdir -p "$res/share/icons/hicolor/256x256/apps"
 cp "$here/proxima.png" "$res/share/icons/hicolor/256x256/apps/proxima.png"
-gtk3-update-icon-cache -q -f "$res/share/icons/Adwaita" 2>/dev/null || true
-gtk3-update-icon-cache -q -f "$res/share/icons/hicolor" 2>/dev/null || true
+gtk4-update-icon-cache -q -f "$res/share/icons/Adwaita" 2>/dev/null || true
+gtk4-update-icon-cache -q -f "$res/share/icons/hicolor" 2>/dev/null || true
 
 # Homebrew's fontconfig reads its configuration from the Homebrew prefix,
 # which a user's Mac does not have; without one it finds no fonts at all.

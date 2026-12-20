@@ -1,21 +1,22 @@
 /* The window icon, and the recoloured status icons the tree and the
  * summary share.
  *
- * The application icon is compiled into the executable as a GResource, so
- * there is no file to find: nothing has to search a checkout, a
- * bundle and an installed prefix for it. */
+ * The application icon is compiled into the executable as a GResource laid
+ * out as an icon theme, so there is no file to find: nothing has to search a
+ * checkout, a bundle and an installed prefix for it. */
 
 namespace Proxima.Icons {
 
-public const string APP_ICON_RESOURCE = "/org/proxima/Client/proxima.png";
+public const string ICON_RESOURCES = "/org/proxima/Client/icons";
+public const string APP_ICON = "proxima";
 public const int ICON_SIZE = 16;
 
 public void apply_default_icon () {
-    try {
-        Gtk.Window.set_default_icon (new Gdk.Pixbuf.from_resource (APP_ICON_RESOURCE));
-    } catch (Error e) {
-        warning ("could not load the application icon: %s", e.message);
+    var display = Gdk.Display.get_default ();
+    if (display != null) {
+        Gtk.IconTheme.get_for_display (display).add_resource_path (ICON_RESOURCES);
     }
+    Gtk.Window.set_default_icon_name (APP_ICON);
 }
 
 public unowned string status_icon_name (string status) {
@@ -79,21 +80,22 @@ public class IconCache : Object {
             return cache.lookup (key);
         }
         Gdk.Pixbuf? pixbuf = null;
-        var info = Gtk.IconTheme.get_default ().lookup_icon (name, size, Gtk.IconLookupFlags.FORCE_SIZE);
-        if (info != null) {
-            var rgba = Gdk.RGBA ();
-            if (rgba.parse (colour)) {
-                try {
-                    bool was_symbolic;
-                    pixbuf = info.load_symbolic (rgba, null, null, null, out was_symbolic);
-                } catch (Error e) {
-                }
-            }
-            if (pixbuf == null) {
-                try {
-                    pixbuf = info.load_icon ();
-                } catch (Error e) {
-                }
+        var display = Gdk.Display.get_default ();
+        var rgba = Gdk.RGBA ();
+        if (display != null && rgba.parse (colour)) {
+            var icon = Gtk.IconTheme.get_for_display (display).lookup_icon (name, null, size, 1,
+                                                                            Gtk.TextDirection.NONE, 0);
+            var snapshot = new Gtk.Snapshot ();
+            // Foreground, then the error, warning and success accents, which
+            // these icons have no use for.
+            icon.snapshot_symbolic (snapshot, size, size, { rgba, rgba, rgba, rgba });
+            var node = snapshot.to_node ();
+            if (node != null) {
+                var surface = new Cairo.ImageSurface (Cairo.Format.ARGB32, size, size);
+                var context = new Cairo.Context (surface);
+                node.draw (context);
+                surface.flush ();
+                pixbuf = Gdk.pixbuf_get_from_surface (surface, 0, 0, size, size);
             }
         }
         cache.insert (key, pixbuf);
@@ -148,7 +150,7 @@ private bool launch (string[] argv) {
 
 private bool gio_open (string uri, Gtk.Window? parent) {
     try {
-        return Gtk.show_uri_on_window (parent, uri, Gdk.CURRENT_TIME);
+        return AppInfo.launch_default_for_uri (uri, null);
     } catch (Error e) {
         info ("GIO would not open %s: %s", uri, e.message);
         return false;

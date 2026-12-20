@@ -4,6 +4,8 @@
 
 namespace Proxima.Scancodes {
 
+public const uint ENTER = 0x1C;
+public const uint KP_ENTER = 0x11C;
 public const uint CONTROL_L = 0x1D;
 public const uint ALT_L = 0x38;
 public const uint CONTROL_R = 0x11D;

@@ -105,12 +105,12 @@ public class CreateCtDialog : Wizard {
         grid.add_row ("Confirm", confirm_entry);
         keys_view = new Gtk.TextView ();
         keys_view.wrap_mode = Gtk.WrapMode.CHAR;
-        keys_view.get_style_context ().add_class ("monospace");
+        keys_view.add_css_class ("monospace");
         keys_view.buffer.changed.connect (sync);
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
         scroll.height_request = 70;
-        scroll.add (keys_view);
+        scroll.child = keys_view;
         grid.add_row ("SSH public keys", scroll, "One key per line, as in authorized_keys");
         var load_keys = new Gtk.Button.with_label ("Load from file...");
         load_keys.halign = Gtk.Align.START;
@@ -204,11 +204,11 @@ public class CreateCtDialog : Wizard {
 
     private Gtk.Widget confirm_page () {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
-        box.border_width = 12;
+        Ui.border (box, 12);
         parameters = new ParameterList ();
-        box.pack_start (parameters, true, true, 0);
+        Ui.pack (box, parameters, true);
         start_check = new Gtk.CheckButton.with_label ("Start after created");
-        box.pack_start (start_check, false, false, 0);
+        Ui.pack (box, start_check);
         return box;
     }
 
@@ -216,12 +216,16 @@ public class CreateCtDialog : Wizard {
         var chooser = new Gtk.FileChooserNative ("SSH Public Key", this, Gtk.FileChooserAction.OPEN, "Load", "Cancel");
         var ssh = Path.build_filename (Environment.get_home_dir (), ".ssh");
         if (FileUtils.test (ssh, FileTest.IS_DIR)) {
-            chooser.set_current_folder (ssh);
+            try {
+                chooser.set_current_folder (File.new_for_path (ssh));
+            } catch (Error e) {
+                debug ("folder not preselected: %s", e.message);
+            }
         }
-        if (chooser.run () == Gtk.ResponseType.ACCEPT) {
+        if (Ui.run_native (chooser) == Gtk.ResponseType.ACCEPT) {
             try {
                 string text;
-                FileUtils.get_contents (chooser.get_filename (), out text);
+                FileUtils.get_contents (Ui.chosen_path (chooser), out text);
                 var existing = keys_view.buffer.text.strip ();
                 keys_view.buffer.text = existing != "" ? existing + "\n" + text.strip () : text.strip ();
             } catch (FileError e) {

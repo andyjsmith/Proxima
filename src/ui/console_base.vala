@@ -60,32 +60,29 @@ public class ConsoleStatusPanel : Gtk.Box {
         Object (orientation: Gtk.Orientation.VERTICAL, spacing: 10);
         halign = Gtk.Align.CENTER;
         valign = Gtk.Align.CENTER;
-        get_style_context ().add_class ("console-status");
-        no_show_all = true;
+        add_css_class ("console-status");
+        visible = false;
 
-        icon = new Gtk.Image.from_icon_name ("network-offline-symbolic", Gtk.IconSize.DIALOG);
-        pack_start (icon, false, false, 0);
+        icon = new Gtk.Image.from_icon_name ("network-offline-symbolic");
+        icon.pixel_size = 48;
+        Ui.pack (this, icon);
         title = new Gtk.Label (null);
-        title.get_style_context ().add_class ("console-status-title");
-        pack_start (title, false, false, 0);
+        title.add_css_class ("console-status-title");
+        Ui.pack (this, title);
         detail = new Gtk.Label (null);
         detail.wrap = true;
         detail.max_width_chars = 52;
         detail.justify = Gtk.Justification.CENTER;
-        pack_start (detail, false, false, 0);
+        Ui.pack (this, detail);
 
         // Reconnect sits with any extra choices, so "take it over or use VNC"
         // reads as one row of options.
         buttons = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         buttons.halign = Gtk.Align.CENTER;
-        pack_start (buttons, false, false, 0);
+        Ui.pack (this, buttons);
         reconnect_button = new Gtk.Button.with_label ("Reconnect");
         reconnect_button.clicked.connect (() => reconnect ());
-        buttons.pack_start (reconnect_button, false, false, 0);
-
-        foreach (var child in new Gtk.Widget[] { icon, title, detail, buttons, reconnect_button }) {
-            child.show ();
-        }
+        Ui.pack (buttons, reconnect_button);
     }
 
     /* The panel owns `choices`: each call clears the previous set, so a panel
@@ -95,7 +92,6 @@ public class ConsoleStatusPanel : Gtk.Box {
                               bool can_reconnect = true, PanelAction[]? choices = null, bool busy = false) {
         foreach (var button in extra.data) {
             buttons.remove (button);
-            button.destroy ();
         }
         extra = new GenericArray<Gtk.Button> ();
         actions = new GenericArray<PanelAction> ();
@@ -103,7 +99,7 @@ public class ConsoleStatusPanel : Gtk.Box {
         title.set_markup ("<b>%s</b>".printf (Markup.escape_text (heading)));
         detail.label = explanation;
         detail.visible = explanation != "";
-        icon.set_from_icon_name (busy ? CONNECTING_ICON : icon_name, Gtk.IconSize.DIALOG);
+        icon.set_from_icon_name (busy ? CONNECTING_ICON : icon_name);
         reconnect_button.visible = can_reconnect;
 
         if (choices != null) {
@@ -112,8 +108,7 @@ public class ConsoleStatusPanel : Gtk.Box {
                 actions.add (action);
                 var button = new Gtk.Button.with_label (action.label);
                 button.clicked.connect (() => action.callback ());
-                buttons.pack_start (button, false, false, 0);
-                button.show ();
+                Ui.pack (buttons, button);
                 extra.add (button);
             }
         }
@@ -201,6 +196,12 @@ namespace SpiceChoices {
     public const string[] EFFECT_NAMES = { "wallpaper", "font-smooth", "animation" };
 }
 
+/* A window that keeps a few Ctrl+Alt combinations for itself, whatever has
+ * the keyboard. Consoles ask it before sending one to the guest. */
+public interface ShortcutHost : Gtk.Widget {
+    public abstract bool guest_shortcut (uint scancode);
+}
+
 public abstract class ConsoleView : Gtk.Box {
     /* "spice", "vnc", "serial", or "offline" for a placeholder. */
     public string protocol { get; construct; default = "offline"; }
@@ -246,9 +247,9 @@ public abstract class ConsoleView : Gtk.Box {
 
     /* Let go of a keyboard or pointer grab. */
     public virtual void release_input () {
-        var toplevel = get_toplevel () as Gtk.Window;
-        if (toplevel != null) {
-            toplevel.set_focus (null);
+        var window = Ui.window_of (this);
+        if (window != null && window.focus_widget != null && window.focus_widget.is_ancestor (this)) {
+            window.set_focus (null);
         }
     }
 
@@ -307,8 +308,14 @@ public abstract class ConsoleView : Gtk.Box {
         return false;
     }
 
+    /* The guest's screen at its own size, or null where there is none. */
+    public virtual Gdk.Texture? picture () {
+        return null;
+    }
+
     public virtual bool screenshot (string path) {
-        return false;
+        var texture = picture ();
+        return texture != null && texture.save_to_png (path);
     }
 
     public virtual void show_guest_state (string status) {
@@ -418,6 +425,11 @@ public abstract class ConsoleView : Gtk.Box {
         Timeout.add (1500, () => { callback (); return false; });
     }
 
+    protected static bool window_shortcut (Gtk.Widget from, uint scancode) {
+        var host = from.get_root () as ShortcutHost;
+        return host != null && host.guest_shortcut (scancode);
+    }
+
     protected void report (string text) {
         last_status = text;
         status_changed (text);
@@ -434,7 +446,7 @@ public class PlaceholderConsole : ConsoleView {
         Object (orientation: Gtk.Orientation.VERTICAL, guest_key: guest_key, title: title);
         panel = new ConsoleStatusPanel ();
         panel.reconnect.connect (() => reconnect_requested ());
-        pack_start (panel, true, true, 0);
+        Ui.pack (this, panel, true);
         show_guest_state (status);
     }
 

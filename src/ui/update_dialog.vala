@@ -17,39 +17,39 @@ public class UpdateDialog : Gtk.Dialog {
         this.release = release;
         add_button ("Not Now", LATER);
         var download = add_button ("Download", DOWNLOAD);
-        download.get_style_context ().add_class ("suggested-action");
+        download.add_css_class ("suggested-action");
         set_default_response (DOWNLOAD);
         set_default_size (560, 460);
 
         var content = get_content_area ();
-        content.border_width = 12;
+        Ui.border (content, 12);
         content.spacing = 10;
 
         var heading = new Gtk.Label (null);
         heading.xalign = 0;
         heading.set_markup ("<b>%s</b>\n<small>You have %s</small>".printf (
             Markup.escape_text (release.name), Markup.escape_text (current_version)));
-        content.pack_start (heading, false, false, 0);
+        Ui.pack (content, heading);
 
         var notes = new Gtk.Label (Update.plain_notes (release.notes));
         notes.xalign = 0;
         notes.wrap = true;
         notes.selectable = true;
         notes.valign = Gtk.Align.START;
-        var scroller = new Gtk.ScrolledWindow (null, null);
+        var scroller = new Gtk.ScrolledWindow ();
         scroller.set_policy (Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC);
-        scroller.shadow_type = Gtk.ShadowType.IN;
-        scroller.add (notes);
-        content.pack_start (scroller, true, true, 0);
+        scroller.has_frame = true;
+        scroller.child = notes;
+        Ui.pack (content, scroller, true);
 
         remember = new Gtk.CheckButton.with_label ("Check for updates automatically");
         remember.active = true;
         remember.tooltip_text = "Also in Preferences -> Behaviour";
-        content.pack_start (remember, false, false, 0);
+        Ui.pack (content, remember);
 
         response.connect (on_response);
         Theme.decorate (this);
-        show_all ();
+        present ();
     }
 
     private void on_response (int response_id) {

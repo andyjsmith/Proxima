@@ -49,7 +49,7 @@ If you must edit the file manually, ensure Proxima is closed. The running progra
 | `use_header_bar`   | `false`      | Draw the titlebar in the application. Read once at startup. |
 | `font_backend`     | `fontconfig` | `fontconfig`, `win32` or `default`. Read once at startup.   |
 | `font_name`        | `""`         | Empty means the theme's font.                               |
-| `antialias`        | `grayscale`  | `grayscale`, `subpixel`, `none`, `default`.                 |
+| `antialias`        | `grayscale`  | `grayscale`, `none`, `default`. `subpixel` is read as `grayscale`. |
 | `hint_style`       | `slight`     | `slight`, `full`, `medium`, `none`.                         |
 | `hint_metrics`     | `false`      |                                                             |
 

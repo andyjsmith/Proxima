@@ -143,16 +143,6 @@ public HashTable<string, string> apply (string? argv0 = null) {
         set_unless_set ("GDK_PIXBUF_MODULE_FILE", module_file, applied);
     }
 
-    // GTK's input-method modules, on Linux only: without its own cache GTK
-    // reads the host's, and loads modules built against the host's GTK.
-    var immodules = Path.build_filename (base_dir, "lib", "gtk-3.0", "3.0.0", "immodules.cache");
-    if (FileUtils.test (immodules, FileTest.EXISTS)) {
-        var im_file = relocated (immodules, base_dir, "immodules.cache");
-        if (im_file != null) {
-            set_unless_set ("GTK_IM_MODULE_FILE", im_file, applied);
-        }
-    }
-
     // GStreamer looks only here, never at the build machine's plugins.
     set_unless_set ("GST_PLUGIN_SYSTEM_PATH_1_0", Path.build_filename (base_dir, "lib", "gstreamer-1.0"), applied);
     set_unless_set ("GST_PLUGIN_PATH_1_0", "", applied);
@@ -214,7 +204,7 @@ public string[] report () {
         lines += "  [%s] %s: %s".printf (state, contents[i, 0], contents[i, 1]);
     }
     foreach (var name in new string[] { "FONTCONFIG_FILE", "GDK_PIXBUF_MODULE_FILE", "GIO_MODULE_DIR",
-                                         "GSETTINGS_SCHEMA_DIR", "GTK_IM_MODULE_FILE", "GST_PLUGIN_SCANNER_1_0",
+                                         "GSETTINGS_SCHEMA_DIR", "GST_PLUGIN_SCANNER_1_0",
                                          "GST_PLUGIN_SYSTEM_PATH_1_0", "GST_REGISTRY_1_0", "XDG_DATA_DIRS" }) {
         lines += "  %s = %s".printf (name, Environment.get_variable (name) ?? "(unset)");
     }

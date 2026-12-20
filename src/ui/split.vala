@@ -2,7 +2,7 @@
  *
  * The layout is built once and never rebuilt: all four notebooks and the
  * paneds around them exist from the start, and splitting only shows and
- * hides them. Reparenting a live console's GdkWindow destroys it.
+ * hides them.
  *
  *     root (horizontal)
  *     +- left  (vertical): pane 0 over pane 2
@@ -49,7 +49,7 @@ public class SplitView : Gtk.Box {
     private Gtk.Paned right;
     private Gtk.Paned root;
     private bool suppress;
-    private Gtk.GestureMultiPress click_gesture;
+    private Gtk.GestureClick click_gesture;
 
     public SplitView () {
         Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
@@ -60,24 +60,35 @@ public class SplitView : Gtk.Box {
             notebook.switch_page.connect ((page, index) => on_switch_page (notebook, page, index));
             notebook.page_added.connect (() => on_pages_changed ());
             notebook.page_removed.connect (() => on_pages_changed ());
-            notebook.no_show_all = true;
+            notebook.visible = false;
             notebooks[i] = notebook;
         }
 
-        // no-show-all on both sides, so the window's show_all() cannot
-        // reveal a pane with nothing in it.
+        // Hidden to begin with: nothing is in them yet.
         left = new Gtk.Paned (Gtk.Orientation.VERTICAL);
-        left.pack1 (notebooks[0], true, false);
-        left.pack2 (notebooks[2], true, false);
-        left.no_show_all = true;
+        left.start_child = notebooks[0];
+        left.resize_start_child = true;
+        left.shrink_start_child = false;
+        left.end_child = notebooks[2];
+        left.resize_end_child = true;
+        left.shrink_end_child = false;
+        left.visible = false;
         right = new Gtk.Paned (Gtk.Orientation.VERTICAL);
-        right.pack1 (notebooks[1], true, false);
-        right.pack2 (notebooks[3], true, false);
-        right.no_show_all = true;
+        right.start_child = notebooks[1];
+        right.resize_start_child = true;
+        right.shrink_start_child = false;
+        right.end_child = notebooks[3];
+        right.resize_end_child = true;
+        right.shrink_end_child = false;
+        right.visible = false;
         root = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
-        root.pack1 (left, true, false);
-        root.pack2 (right, true, false);
-        pack_start (root, true, true, 0);
+        root.start_child = left;
+        root.resize_start_child = true;
+        root.shrink_start_child = false;
+        root.end_child = right;
+        root.resize_end_child = true;
+        root.shrink_end_child = false;
+        Ui.pack (this, root, true);
 
         // Pane 0 is where consoles land, so it shows at rest.
         left.show ();
@@ -86,7 +97,7 @@ public class SplitView : Gtk.Box {
 
         // One capture-phase gesture for the whole view: a gesture per
         // notebook misses presses on windowless labels and blank space.
-        click_gesture = new Gtk.GestureMultiPress (this);
+        click_gesture = new Gtk.GestureClick ();
         click_gesture.button = 0;
         click_gesture.propagation_phase = Gtk.PropagationPhase.CAPTURE;
         click_gesture.pressed.connect ((presses, x, y) => {
@@ -95,6 +106,7 @@ public class SplitView : Gtk.Box {
                 set_active (notebook);
             }
         });
+        add_controller (click_gesture);
     }
 
     // -- structure -------------------------------------------------------
@@ -186,13 +198,8 @@ public class SplitView : Gtk.Box {
     /* Which visible pane covers a point, in this view's coordinates. */
     public Gtk.Notebook? pane_at (double x, double y) {
         foreach (var notebook in visible_notebooks ()) {
-            int left_edge, top_edge;
-            if (!notebook.translate_coordinates (this, 0, 0, out left_edge, out top_edge)) {
-                continue;
-            }
-            Gtk.Allocation allocation;
-            notebook.get_allocation (out allocation);
-            if (left_edge <= x < left_edge + allocation.width && top_edge <= y < top_edge + allocation.height) {
+            Graphene.Rect area;
+            if (notebook.compute_bounds (this, out area) && area.contains_point ({ (float) x, (float) y })) {
                 return notebook;
             }
         }
@@ -205,7 +212,7 @@ public class SplitView : Gtk.Box {
         var split = pane_count () > 1;
         foreach (var notebook in notebooks) {
             var current = notebook.get_nth_page (notebook.page);
-            foreach (var page in notebook.get_children ()) {
+            foreach (var page in Ui.pages (notebook)) {
                 var label = notebook.get_tab_label (page) as ConsoleTabLabel;
                 if (label != null) {
                     label.set_current (split && notebook == active && page == current);
@@ -216,8 +223,8 @@ public class SplitView : Gtk.Box {
 
     /* Give a pane that has just appeared half of what it splits. */
     private void place_dividers () {
-        var width = int.max (root.get_allocated_width (), 400);
-        var height = int.max (left.get_allocated_height (), 300);
+        var width = int.max (root.get_width (), 400);
+        var height = int.max (left.get_height (), 300);
         if (right.visible) {
             root.position = width / 2;
         }
@@ -288,7 +295,7 @@ public class SplitView : Gtk.Box {
             label.ref ();
         }
         page.ref ();
-        source.remove (page);
+        source.remove_page (source.page_num (page));
         target.append_page (page, label ?? new Gtk.Label ("console"));
         target.set_tab_reorderable (page, true);
         target.set_tab_detachable (page, true);
@@ -321,7 +328,7 @@ public class SplitView : Gtk.Box {
     /* Bring every console back into pane 0, closing the others. */
     public void gather () {
         for (int i = 1; i < MAX_PANES; i++) {
-            foreach (var page in notebooks[i].get_children ()) {
+            foreach (var page in Ui.pages (notebooks[i])) {
                 move_page (notebooks[i], primary, page);
                 present (primary, page);
             }
@@ -330,15 +337,8 @@ public class SplitView : Gtk.Box {
         sync_visibility ();
     }
 
-    /* Make a page and its pane visible. Not show_all() on the notebook: it
-     * has no-show-all, which makes show_all() do nothing to its children,
-     * and a notebook does not count a hidden child as a page. */
+    /* Make a page and its pane visible. */
     private void present (Gtk.Notebook notebook, Gtk.Widget page) {
-        page.show_all ();
-        var label = notebook.get_tab_label (page);
-        if (label != null) {
-            label.show_all ();
-        }
         notebook.show ();
         for (int i = 0; i < MAX_PANES; i++) {
             if (notebooks[i] == notebook) {
@@ -362,7 +362,7 @@ public class SplitView : Gtk.Box {
     public Gtk.Widget[] all_pages () {
         Gtk.Widget[] pages = {};
         foreach (var notebook in notebooks) {
-            foreach (var page in notebook.get_children ()) {
+            foreach (var page in Ui.pages (notebook)) {
                 pages += page;
             }
         }
@@ -415,7 +415,7 @@ public class SplitView : Gtk.Box {
         if (notebook == null) {
             return false;
         }
-        notebook.remove (page);
+        notebook.remove_page (notebook.page_num (page));
         sync_visibility ();
         return true;
     }
@@ -463,7 +463,7 @@ public class SplitView : Gtk.Box {
         var label = notebook.get_tab_label (page) as ConsoleTabLabel;
         if (label != null) {
             label.set_current (pane_count () > 1);
-            foreach (var other in notebook.get_children ()) {
+            foreach (var other in Ui.pages (notebook)) {
                 var other_label = notebook.get_tab_label (other) as ConsoleTabLabel;
                 if (other != page && other_label != null) {
                     other_label.set_current (false);

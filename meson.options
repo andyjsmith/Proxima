@@ -1,5 +1,3 @@
-# SPICE consoles. 'auto' builds them when spice-gtk is installed; without
+# SPICE consoles. 'auto' builds them when spice-client-glib is installed; without
 # it every VM opens on VNC.
-option('spice', type: 'feature', value: 'auto', description: 'SPICE consoles through spice-gtk')
-# The GTK 4 port in progress; the app itself is still GTK 3.
-option('gtk4', type: 'feature', value: 'auto', description: 'The GTK 4 preview window')
+option('spice', type: 'feature', value: 'auto', description: 'SPICE consoles through spice-client-glib')

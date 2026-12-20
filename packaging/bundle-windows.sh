@@ -112,16 +112,16 @@ for theme in Adwaita hicolor; do
 done
 mkdir -p "$dist/share/icons/hicolor/256x256/apps"
 cp "$here/proxima.png" "$dist/share/icons/hicolor/256x256/apps/proxima.png"
-gtk-update-icon-cache -q -f "$dist/share/icons/Adwaita" 2>/dev/null || true
-gtk-update-icon-cache -q -f "$dist/share/icons/hicolor" 2>/dev/null || true
+gtk4-update-icon-cache -q -f "$dist/share/icons/Adwaita" 2>/dev/null || true
+gtk4-update-icon-cache -q -f "$dist/share/icons/hicolor" 2>/dev/null || true
 
 # Fontconfig looks beside the DLL that loaded it, which here is nothing.
 mkdir -p "$dist/etc"
 cp -r "$prefix/etc/fonts" "$dist/etc/"
 
 # GTK's settings for this platform, if MSYS2 ships any.
-if [ -d "$prefix/etc/gtk-3.0" ]; then
-    cp -r "$prefix/etc/gtk-3.0" "$dist/etc/"
+if [ -d "$prefix/etc/gtk-4.0" ]; then
+    cp -r "$prefix/etc/gtk-4.0" "$dist/etc/"
 fi
 
 # -- licences and the marker ----------------------------------------------------------

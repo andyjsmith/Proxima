@@ -1,6 +1,6 @@
-/* The C helpers in src/gtk4/input_platform.c. */
+/* The C helpers in src/ui/input_platform.c. */
 
-[CCode (cheader_filename = "src/gtk4/input_platform.h")]
+[CCode (cheader_filename = "src/ui/input_platform.h")]
 namespace Proxima.InputPlatform {
     [CCode (cname = "ProximaKeyFunc")]
     public delegate void KeyFunc (uint scancode, bool pressed);

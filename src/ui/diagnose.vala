@@ -3,7 +3,7 @@
 
 namespace Proxima.Diagnose {
 
-/* Which decoders and audio elements spice-gtk will find. Missing decoders
+/* Which decoders and audio elements spice-glib will find. Missing decoders
  * make the client advertise no codec, so the server falls back to MJPEG; a
  * missing audio sink can stall the playback pipeline. */
 private string[] gstreamer_report () {
@@ -31,12 +31,12 @@ private string[] gstreamer_report () {
         lines += "  %-9s %-14s %s".printf (wanted[i, 0], found ?? elements[0], found != null ? "available" : "MISSING");
     }
 #else
-    lines += "  this build has no GStreamer (built without spice-gtk)";
+    lines += "  this build has no GStreamer (built without spice-glib)";
 #endif
     return lines;
 }
 
-/* Two separate facts: the code being compiled in, and spice-gtk actually
+/* Two separate facts: the code being compiled in, and spice-glib actually
  * building a session and a display -- a bundle missing a library behind it
  * fails the second while passing the first. */
 private string[] spice_report () {
@@ -44,13 +44,13 @@ private string[] spice_report () {
 #if HAVE_SPICE
     lines += "SPICE widget available: True";
     var session = new Spice.Session ();
-    var display = new Spice.Display (session, 0);
+    var display = new SpiceDisplay (session, 0);
     var ok = session != null && display != null;
     lines += "SPICE session usable: %s -- %s".printf (ok ? "True" : "False",
-                                                     ok ? "built a session and a display" : "spice-gtk refused");
+                                                     ok ? "built a session and a display" : "spice-glib refused");
 #else
     lines += "SPICE widget available: False";
-    lines += "SPICE session usable: False -- built without spice-gtk";
+    lines += "SPICE session usable: False -- built without spice-glib";
 #endif
     lines += "VNC fallback available: True";
     return lines;

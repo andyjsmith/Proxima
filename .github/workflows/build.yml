@@ -32,9 +32,9 @@ jobs:
     # to be checked here. Dispatched and release-called runs have no label and
     # fall through the first clause.
     if: github.event_name != 'pull_request' || github.event.label.name == 'build-please'
-    # Deliberately the oldest supported runner: the bundle carries this
-    # glibc's dependants and will not start on anything older.
-    runs-on: ubuntu-22.04
+    # Deliberately the oldest runner with a new enough GTK (4.14): the bundle
+    # carries this glibc's dependants and will not start on anything older.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -48,9 +48,7 @@ jobs:
           # draws Adwaita's symbolic icons -- without it the bundle has no way
           # to read an SVG and the toolbar comes up blank. glib-networking is
           # TLS. patchelf gives the bundle's files their relative RUNPATHs.
-          sudo apt-get install -y --no-install-recommends             build-essential             valac             ninja-build             pkg-config             patchelf             libglib2.0-dev             libgtk-3-dev             libspice-client-gtk-3.0-dev             libgstreamer1.0-dev             gstreamer1.0-plugins-base             gstreamer1.0-plugins-good             gstreamer1.0-plugins-bad             gstreamer1.0-pulseaudio             gstreamer1.0-alsa             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg2-common             openssl             xvfb
-          # 22.04's meson is 0.61; the build needs 1.0.
-          python3 -m pip install --user 'meson>=1.0'
+          sudo apt-get install -y --no-install-recommends             build-essential             valac             meson             ninja-build             pkg-config             patchelf             libglib2.0-dev             libgtk-4-dev             libgtk-4-bin             libspice-client-glib-2.0-dev             libgstreamer1.0-dev             gstreamer1.0-plugins-base             gstreamer1.0-plugins-good             gstreamer1.0-plugins-bad             gstreamer1.0-pulseaudio             gstreamer1.0-alsa             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg2-common             openssl             xvfb
 
       - name: Test
         run: |
@@ -148,7 +146,7 @@ jobs:
             mingw-w64-ucrt-x86_64-meson
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-gtk3
+            mingw-w64-ucrt-x86_64-gtk4
             mingw-w64-ucrt-x86_64-spice-gtk
             mingw-w64-ucrt-x86_64-gstreamer
             mingw-w64-ucrt-x86_64-gst-plugins-base
@@ -243,7 +241,7 @@ jobs:
         # with it, codecs included. bash because the bundle script needs a
         # newer one than the 3.2 macOS ships.
         run: |
-          brew install --quiet             bash             meson             vala             pkgconf             gtk+3             spice-gtk             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg
+          brew install --quiet             bash             meson             vala             pkgconf             gtk4             spice-gtk             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg
 
       - name: Test
         run: |

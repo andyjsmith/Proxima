@@ -1,5 +1,6 @@
-/* An embedded SPICE console driven from the Proxmox API -- proxima/console/
- * spice-gtk, linked directly.
+/* An embedded SPICE console driven from the Proxmox API, on
+ * spice-client-glib: SpiceDisplay draws it and takes the input,
+ * SpiceClipboard shares the clipboard, and the rest is here.
  *
  * The parameters come from POST .../spiceproxy, the payload Proxmox would
  * otherwise hand over as a .vv file. None of its quirks are guessable:
@@ -11,41 +12,6 @@
  *   * The ticket in 'password' is short lived, so connect promptly. */
 
 namespace Proxima {
-
-/* A container that does not pass on its child's natural size. SpiceDisplay
- * reports the guest resolution as its natural size; packed straight into a
- * box that is a feedback loop -- the guest grows, the widget asks for more,
- * the layout grows, the guest is asked to grow -- until the guest runs out
- * of video memory and collapses to a minimum. virt-viewer uses the same
- * trick. */
-public class DisplayHolder : Gtk.Bin {
-    public const int MIN_WIDTH = 320;
-    public const int MIN_HEIGHT = 240;
-
-    public override void get_preferred_width (out int minimum, out int natural) {
-        minimum = natural = MIN_WIDTH;
-    }
-
-    public override void get_preferred_height (out int minimum, out int natural) {
-        minimum = natural = MIN_HEIGHT;
-    }
-
-    public override void get_preferred_width_for_height (int height, out int minimum, out int natural) {
-        minimum = natural = MIN_WIDTH;
-    }
-
-    public override void get_preferred_height_for_width (int width, out int minimum, out int natural) {
-        minimum = natural = MIN_HEIGHT;
-    }
-
-    public override void size_allocate (Gtk.Allocation allocation) {
-        set_allocation (allocation);
-        var child = get_child ();
-        if (child != null && child.visible) {
-            child.size_allocate (allocation);
-        }
-    }
-}
 
 public class SpiceConsoleOptions {
     public bool enable_audio = true;
@@ -75,7 +41,8 @@ public class SpiceConsole : ConsoleView {
     public UsbRedirection? usb;
     public Spice.Session? session;
 
-    private Spice.GtkSession? gtk_session;
+    private SpiceClipboard? clipboard;
+    private Spice.Audio? audio;
     private JsonValue spice_params;
     private bool closed;
     private bool is_connected;
@@ -86,13 +53,11 @@ public class SpiceConsole : ConsoleView {
     private int current_codec;
     private int current_compression;
 
-    private Spice.Display? display;
-    private DisplayHolder? holder;
+    private SpiceDisplay? display;
     private Spice.DisplayChannel? display_channel;
     private Spice.MainChannel? main_channel;
     private Spice.RecordChannel? record_channel;
     private Spice.SmartcardChannel? smartcard_channel;
-    private Gtk.TargetList? drop_targets;
 
     // Every display channel the guest offers and the heads they add up to.
     // The tab's head keeps `display`; the rest get a widget only while
@@ -100,19 +65,12 @@ public class SpiceConsole : ConsoleView {
     private HashTable<int, Spice.DisplayChannel> display_channels = new HashTable<int, Spice.DisplayChannel> (null, null);
     private int[] head_channels = {};
     private int[] head_monitors = {};
-    private HashTable<int, Spice.Display> head_displays = new HashTable<int, Spice.Display> (null, null);
+    private HashTable<int, SpiceDisplay> head_displays = new HashTable<int, SpiceDisplay> (null, null);
     private HashTable<int, ConsoleStatusPanel> head_panels = new HashTable<int, ConsoleStatusPanel> (null, null);
     private HashTable<int, uint> head_watchdogs = new HashTable<int, uint> (null, null);
     private HashTable<int, int64?> head_sizes = new HashTable<int, int64?> (null, null);
     private HashTable<int, int> reasserts = new HashTable<int, int> (null, null);
     private GenericArray<SettleWaiter> primary_waiters = new GenericArray<SettleWaiter> ();
-    private HashTable<Gtk.Window, ulong> head_windows = new HashTable<Gtk.Window, ulong> (direct_hash, direct_equal);
-
-    // The window this console is in and whether the pointer is on it:
-    // together they decide who may have the keyboard.
-    private Gtk.Window? toplevel_window;
-    private ulong toplevel_handler;
-    private bool pointer_inside;
 
     private Gtk.Box stack_area;
     private Gtk.Widget? placeholder_label;
@@ -133,25 +91,26 @@ public class SpiceConsole : ConsoleView {
         this.options = options;
         options.console_scale = ConsoleScale.clamp (options.console_scale);
         no_input = options.view_only;
-        hierarchy_changed.connect (on_hierarchy_changed);
 
         stack_area = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
         // Blank, only holding the space until the display arrives; the panel
         // says the waiting in the words the tab was already using.
         placeholder_label = new Gtk.Label ("");
-        stack_area.pack_start (placeholder_label, true, true, 0);
+        Ui.pack (stack_area, placeholder_label, true);
 
         var overlay = new Gtk.Overlay ();
-        overlay.add (stack_area);
+        overlay.child = stack_area;
         panel = new ConsoleStatusPanel ();
         panel.reconnect.connect (() => reconnect_requested ());
         overlay.add_overlay (panel);
-        pack_start (overlay, true, true, 0);
+        Ui.pack (this, overlay, true);
         panel.show_message (CONNECTING_TITLE, "Opening the console session.", CONNECTING_ICON, false, null, true);
 
         session = build_session ();
-        gtk_session = Spice.GtkSession.get (session);
-        apply_clipboard ();
+        if (options.enable_audio && options.play_audio) {
+            // Plays and records whatever the session's channels carry.
+            audio = Spice.Audio.@get (session, null);
+        }
         usb = new UsbRedirection (session);
         usb.changed.connect (() => {
             if (!closed) {
@@ -355,14 +314,14 @@ public class SpiceConsole : ConsoleView {
     // -- clipboard, audio, files, folder, smartcard ---------------------------
 
     private bool apply_clipboard () {
-        if (gtk_session == null) {
+        if (clipboard == null) {
             return false;
         }
-        gtk_session.auto_clipboard = options.share_clipboard;
+        clipboard.enabled = options.share_clipboard;
         return true;
     }
 
-    /* A live property of the GTK session: immediate. */
+    /* Immediate: the session only carries it. */
     public bool set_clipboard_enabled (bool enabled) {
         options.share_clipboard = enabled;
         return apply_clipboard ();
@@ -421,13 +380,11 @@ public class SpiceConsole : ConsoleView {
         return names;
     }
 
-    // spice-gtk puts a drop target on its display and answers a drop with
-    // spice_main_file_copy_async, so dropping a file already sends it. The
-    // target list is the switch: taken off to refuse, put back to accept. The
-    // guest's agent writes the file, so it needs spice-vdagent running.
+    // A file dropped on the picture is copied into the guest by its agent, so
+    // it needs spice-vdagent running.
 
-    private Spice.Display[] all_displays () {
-        Spice.Display[] result = {};
+    private SpiceDisplay[] all_displays () {
+        SpiceDisplay[] result = {};
         if (display != null) {
             result += display;
         }
@@ -435,30 +392,46 @@ public class SpiceConsole : ConsoleView {
         return result;
     }
 
-    private void apply_file_transfer (Spice.Display? only = null) {
-        Spice.Display[] targets = only != null ? new Spice.Display[] { only } : all_displays ();
-        foreach (var widget in targets) {
-            if (drop_targets == null) {
-                // What spice-gtk set up, so switching back on restores its
-                // choice rather than a guess.
-                drop_targets = Gtk.drag_dest_get_target_list (widget);
+    private void accept_files (SpiceDisplay widget) {
+        var drop = new Gtk.DropTarget (typeof (Gdk.FileList), Gdk.DragAction.COPY);
+        drop.accept.connect ((offer) => options.allow_file_transfer && !view_only && main_channel != null
+                                        && offer.formats.contain_gtype (typeof (Gdk.FileList)));
+        drop.drop.connect ((value, x, y) => {
+            File[] files = {};
+            foreach (var file in ((Gdk.FileList) value.get_boxed ()).get_files ()) {
+                files += file;
             }
-            if (options.allow_file_transfer) {
-                Gtk.drag_dest_set (widget, Gtk.DestDefaults.ALL, null, Gdk.DragAction.COPY);
-                if (drop_targets != null) {
-                    Gtk.drag_dest_set_target_list (widget, drop_targets);
-                } else {
-                    Gtk.drag_dest_add_uri_targets (widget);
-                }
-            } else {
-                Gtk.drag_dest_unset (widget);
+            if (files.length == 0 || !options.allow_file_transfer) {
+                return false;
             }
+            if (!is_agent_connected) {
+                report ("files can only be sent while spice-vdagent runs in the guest");
+                return false;
+            }
+            send_files.begin (files);
+            return true;
+        });
+        widget.add_controller (drop);
+    }
+
+    private async void send_files (File[] files) {
+        var what = files.length == 1 ? files[0].get_basename () : "%d files".printf (files.length);
+        // The array goes over terminated, as spice-glib wants it.
+        var list = new File?[files.length + 1];
+        for (int i = 0; i < files.length; i++) {
+            list[i] = files[i];
+        }
+        report ("sending %s to the guest".printf (what));
+        try {
+            yield main_channel.file_copy_async (list, FileCopyFlags.NONE, null, null);
+            report ("sent %s".printf (what));
+        } catch (Error e) {
+            report ("could not send %s: %s".printf (what, e.message));
         }
     }
 
     public bool set_file_transfer_enabled (bool enabled) {
         options.allow_file_transfer = enabled;
-        apply_file_transfer ();
         return true;
     }
 
@@ -533,6 +506,11 @@ public class SpiceConsole : ConsoleView {
         } else if (channel is Spice.MainChannel) {
             main_channel = (Spice.MainChannel) channel;
             report ("main channel connected");
+            if (clipboard != null) {
+                clipboard.detach ();
+            }
+            clipboard = new SpiceClipboard (main_channel, get_clipboard ());
+            apply_clipboard ();
             // spice-vdagent, which clipboard sharing and guest resize need.
             main_channel.notify["agent-connected"].connect (() => set_agent (main_channel.agent_connected));
             set_agent (main_channel.agent_connected);
@@ -748,7 +726,7 @@ public class SpiceConsole : ConsoleView {
         var ok = enable_head (index, enabled);
         var sent = send_monitor_config ();
         report ("display %d %s%s".printf (index, enabled ? "enabled" : "disabled",
-                                          ok && sent ? "" : " (spice-gtk refused)"));
+                                          ok && sent ? "" : " (refused)"));
         return ok && sent;
     }
 
@@ -814,16 +792,6 @@ public class SpiceConsole : ConsoleView {
         return wanted.length > 0;
     }
 
-    private Spice.Display? new_display (int channel_id, int monitor_id) {
-        var widget = new Spice.Display.with_monitor (session, channel_id, monitor_id);
-        if (widget == null || widget.monitor_id != monitor_id) {
-            // A widget on the wrong monitor is a duplicate of the tab.
-            info ("head %d.%d: could not build a display for that monitor", channel_id, monitor_id);
-            return null;
-        }
-        return widget;
-    }
-
     /* A widget for head `index`, packed and ready. Nothing is reparented:
      * the tab's head keeps its widget, and every other head gets its own for
      * as long as the window holding it lives. */
@@ -834,7 +802,7 @@ public class SpiceConsole : ConsoleView {
         var existing = head_displays.lookup (index);
         if (existing != null) {
             var parent = existing.get_parent ();
-            if (parent != null && parent.get_parent () != null) {
+            if (parent != null && parent.get_parent () != null && parent.get_root () != null) {
                 return parent.get_parent ();
             }
             // Its window went without us being told. Start again.
@@ -845,22 +813,15 @@ public class SpiceConsole : ConsoleView {
         set_head_enabled (index, true);
         int channel_id, monitor_id;
         head_address (index, out channel_id, out monitor_id);
-        var widget = new_display (channel_id, monitor_id);
-        if (widget == null) {
-            report ("display %d (channel %d.%d) could not be built -- see the log".printf (index, channel_id,
-                                                                                        monitor_id));
-            return null;
-        }
+        var widget = new SpiceDisplay (session, channel_id, monitor_id);
         configure_head_display (widget);
-        var box = new DisplayHolder ();
-        box.add (widget);
-        box.hexpand = true;
-        box.vexpand = true;
+        var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+        box.append (widget);
 
         // A head the guest never makes is a grey rectangle that says nothing
         // about why; the panel does, once the guest has clearly not answered.
         var overlay = new Gtk.Overlay ();
-        overlay.add (box);
+        overlay.child = box;
         var head_panel = new ConsoleStatusPanel ();
         overlay.add_overlay (head_panel);
         head_panel.show_message ("Adding this display...", "Waiting for the guest to create it.", CONNECTING_ICON,
@@ -873,20 +834,14 @@ public class SpiceConsole : ConsoleView {
     }
 
     /* resize-guest is on for an extra head whatever the tab's setting: it
-     * makes spice-gtk drive the head from the widget's allocation, the path
-     * every other client uses, and the window is exactly one monitor. */
-    private void configure_head_display (Spice.Display widget) {
+     * drives the head from the widget's own size, and the window is exactly
+     * one monitor. */
+    private void configure_head_display (SpiceDisplay widget) {
         widget.resize_guest = true;
         apply_scaling (widget);
-        widget.set_grab_keys (new Spice.GrabSequence.from_string ("Control_L+Alt_L"));
-        widget.set_size_request (-1, -1);
-        widget.draw.connect_after (on_display_drawn);
-        widget.add_events (Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK);
-        widget.enter_notify_event.connect (on_display_enter);
-        widget.leave_notify_event.connect (on_display_leave);
-        widget.hierarchy_changed.connect (() => on_head_hierarchy_changed (widget));
         // A file dropped on the second monitor goes to the same guest.
-        apply_file_transfer (widget);
+        accept_files (widget);
+        widget.shortcut.connect ((scancode) => window_shortcut (widget, scancode));
     }
 
     private void watch_head (int index) {
@@ -995,21 +950,16 @@ public class SpiceConsole : ConsoleView {
         if (widget == null) {
             return false;
         }
-        var box = widget.get_parent () as Gtk.Container;
+        var box = widget.get_parent () as Gtk.Box;
         if (box == null) {
             return false;
         }
-        var replacement = new_display (channel_id, monitor_id);
-        if (replacement == null) {
-            return false;
-        }
+        var replacement = new SpiceDisplay (session, channel_id, monitor_id);
         box.remove (widget);
-        widget.destroy ();
+        widget.detach ();
         configure_head_display (replacement);
-        box.add (replacement);
-        box.show_all ();
+        box.append (replacement);
         head_displays.insert (index, replacement);
-        apply_keyboard_grab ();
         return true;
     }
 
@@ -1025,8 +975,7 @@ public class SpiceConsole : ConsoleView {
             return;
         }
         head_displays.remove (index);
-        widget.destroy ();
-        forget_head_windows ();
+        widget.detach ();
         if (!closed) {
             set_head_enabled (index, false);
         }
@@ -1056,38 +1005,22 @@ public class SpiceConsole : ConsoleView {
         if (display != null || closed) {
             return;
         }
-        var widget = new Spice.Display (session, channel_id);
+        var widget = new SpiceDisplay (session, channel_id);
         widget.resize_guest = options.auto_resize;
         apply_scaling (widget);
-        // spice-gtk's own release sequence, stated so it cannot drift from
-        // what the window advertises.
-        widget.set_grab_keys (new Spice.GrabSequence.from_string ("Control_L+Alt_L"));
-        // The holder decides the size and the guest follows it.
-        widget.set_size_request (-1, -1);
-        widget.draw.connect_after (on_display_drawn);
-        // spice-gtk grabs the keyboard while the display has focus, and on
-        // Windows that is a low-level hook that keeps taking keys after
-        // another window is focused. Tie it to the pointer being over it.
-        widget.add_events (Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK);
-        widget.enter_notify_event.connect (on_display_enter);
-        widget.leave_notify_event.connect (on_display_leave);
-        apply_file_transfer (widget);
-
-        holder = new DisplayHolder ();
-        holder.add (widget);
-        holder.hexpand = true;
-        holder.vexpand = true;
+        accept_files (widget);
+        widget.shortcut.connect ((scancode) => window_shortcut (widget, scancode));
         if (placeholder_label != null) {
             stack_area.remove (placeholder_label);
             placeholder_label = null;
         }
-        stack_area.pack_start (holder, true, true, 0);
-        holder.show_all ();
+        Ui.pack (stack_area, widget, true);
 
         display = widget;
         is_connected = true;
-        apply_keyboard_grab ();
-        if (window_active ()) {
+        show_staleness ();
+        var window = Ui.window_of (this);
+        if (window != null && window.is_active && widget.get_mapped ()) {
             widget.grab_focus ();
         }
         panel.hide_message ();
@@ -1103,140 +1036,16 @@ public class SpiceConsole : ConsoleView {
         capabilities_changed ();
     }
 
-    // -- the keyboard grab -------------------------------------------------------
-    //
-    // The pointer has to be over the console AND the window has to be the
-    // active one. Without the second, hovering an unused window's console
-    // takes the keyboard from the window being used -- on Windows literally,
-    // since spice-gtk's grab is a low-level hook.
-
-    private bool window_active () {
-        if (toplevel_window != null && toplevel_window.is_active) {
-            return true;
-        }
-        var active = false;
-        head_windows.foreach ((window, handler) => {
-            if (window.is_active) {
-                active = true;
-            }
-        });
-        return active;
-    }
-
-    private void on_hierarchy_changed () {
-        var window = get_toplevel () as Gtk.Window;
-        if (window == toplevel_window) {
-            return;
-        }
-        if (toplevel_window != null && toplevel_handler != 0) {
-            SignalHandler.disconnect (toplevel_window, toplevel_handler);
-        }
-        toplevel_window = window;
-        toplevel_handler = 0;
-        if (window != null) {
-            toplevel_handler = window.notify["is-active"].connect (on_window_active_changed);
-        }
-        apply_keyboard_grab ();
-    }
-
-    private void on_head_hierarchy_changed (Spice.Display widget) {
-        var window = widget.get_toplevel () as Gtk.Window;
-        if (window == null || head_windows.contains (window)) {
-            return;
-        }
-        head_windows.insert (window, window.notify["is-active"].connect (on_window_active_changed));
-        apply_keyboard_grab ();
-    }
-
-    private void forget_head_windows () {
-        var live = new GenericSet<Gtk.Window> (direct_hash, direct_equal);
-        head_displays.foreach ((index, widget) => {
-            var window = widget.get_toplevel () as Gtk.Window;
-            if (window != null) {
-                live.add (window);
-            }
-        });
-        Gtk.Window[] gone = {};
-        head_windows.foreach ((window, handler) => {
-            if (!live.contains (window)) {
-                gone += window;
-            }
-        });
-        foreach (var window in gone) {
-            SignalHandler.disconnect (window, head_windows.lookup (window));
-            head_windows.remove (window);
-        }
-    }
-
-    private void on_window_active_changed () {
-        apply_keyboard_grab ();
-        // Back to a window with the pointer already on the console: spice-gtk
-        // only reconsiders the grab on a crossing or focus event.
-        if (window_active () && pointer_inside && !closed && display != null) {
-            display.grab_focus ();
-        }
-    }
-
-    /* This switches spice-gtk's own grab logic off outright, so nothing it
-     * does on a crossing event can reach around us. */
-    private void apply_keyboard_grab () {
-        if (display == null) {
-            return;
-        }
-        var active = window_active ();
+    /* Grey while what is drawn is old news. */
+    private void show_staleness () {
         foreach (var widget in all_displays ()) {
-            widget.grab_keyboard = active;
+            widget.stale_picture = !is_connected || pending;
         }
-        if (!active) {
-            ungrab_keyboard ();
-        }
-    }
-
-    private bool on_display_enter (Gtk.Widget widget, Gdk.EventCrossing event) {
-        pointer_inside = true;
-        if (is_connected && !closed && window_active ()) {
-            widget.grab_focus ();
-        }
-        return false;
-    }
-
-    /* Ignored while the guest holds the pointer: in server-mouse mode
-     * spice-gtk warps the cursor, and the crossings it makes do not mean the
-     * user moved away. */
-    private bool on_display_leave (Gtk.Widget widget, Gdk.EventCrossing event) {
-        if (event.mode != Gdk.CrossingMode.NORMAL) {
-            return false;
-        }
-        if (display != null && display.grab_mouse && mouse_grabbed ()) {
-            return false;
-        }
-        pointer_inside = false;
-        ungrab_keyboard ();
-        return false;
-    }
-
-    /* SPICE_MOUSE_MODE_SERVER: the guest draws its own cursor and the
-     * client keeps the pointer captive. */
-    private bool mouse_grabbed () {
-        return main_channel != null && main_channel.mouse_mode == 1;
-    }
-
-    private void ungrab_keyboard () {
-        foreach (var widget in all_displays ()) {
-            widget.keyboard_ungrab ();
-        }
-    }
-
-    private bool on_display_drawn (Gtk.Widget widget, Cairo.Context context) {
-        if (!is_connected || pending) {
-            draw_offline_effect (context, widget.get_allocated_width (), widget.get_allocated_height ());
-        }
-        return false;
     }
 
     // -- the view menu -------------------------------------------------------------
 
-    /* spice-gtk's resize-guest, the tab's head only; extra heads keep it on. */
+    /* The tab's head only; extra heads keep it on. */
     public override bool set_auto_resize (bool enabled) {
         options.auto_resize = enabled;
         if (display != null) {
@@ -1253,10 +1062,9 @@ public class SpiceConsole : ConsoleView {
         return true;
     }
 
-    /* spice-gtk's zoom-level: with resize-guest on it asks the guest for
-     * `window * scale_factor / zoom` pixels, so 200% asks for a quarter and
-     * draws them larger -- the answer to a console lagging on a HiDPI
-     * screen. The pointer follows the same geometry inside spice-gtk. */
+    /* With resizing on this asks the guest for fewer pixels, so 200% asks
+     * for a quarter and draws them larger -- the answer to a console lagging
+     * on a HiDPI screen. */
     public override void set_console_scale (int percent) {
         options.console_scale = ConsoleScale.clamp (percent);
         foreach (var widget in all_displays ()) {
@@ -1264,13 +1072,11 @@ public class SpiceConsole : ConsoleView {
         }
     }
 
-    /* disable-inputs, per widget and immediate. The grab goes on the way in:
-     * holding a grab for a console that ignores the pointer is the worst of
-     * both. */
+    /* Per widget and immediate, letting go of any grab on the way in. */
     public override bool set_view_only (bool enabled) {
         no_input = enabled;
         foreach (var widget in all_displays ()) {
-            widget.disable_inputs = enabled;
+            widget.view_only = enabled;
         }
         if (enabled) {
             release_input ();
@@ -1278,14 +1084,13 @@ public class SpiceConsole : ConsoleView {
         return true;
     }
 
-    /* scaling and zoom-level together: zoom is only read while scaling is
-     * allowed, so a zoomed console implies scaling without touching the
-     * stored scale-to-fit preference. Every display passes through here, so
+    /* A zoomed console implies scaling without touching the stored
+     * scale-to-fit preference. Every display passes through here, so
      * view-only reaches heads opened later too. */
-    private void apply_scaling (Spice.Display widget) {
-        widget.disable_inputs = view_only;
-        widget.scaling = options.scale_to_fit || options.console_scale != 100;
-        widget.zoom_level = options.console_scale;
+    private void apply_scaling (SpiceDisplay widget) {
+        widget.view_only = view_only;
+        widget.fit = options.scale_to_fit || options.console_scale != 100;
+        widget.zoom = options.console_scale;
     }
 
     public override bool send_keys (uint32[] keysyms) {
@@ -1293,11 +1098,7 @@ public class SpiceConsole : ConsoleView {
             report ("no display yet");
             return false;
         }
-        var keys = new uint[keysyms.length];
-        for (int i = 0; i < keysyms.length; i++) {
-            keys[i] = keysyms[i];
-        }
-        display.send_keys (keys, Spice.DisplayKeyEvent.CLICK);
+        display.send_keysyms (keysyms);
         return true;
     }
 
@@ -1313,8 +1114,7 @@ public class SpiceConsole : ConsoleView {
 
     public override void release_input () {
         foreach (var widget in all_displays ()) {
-            widget.mouse_ungrab ();
-            widget.keyboard_ungrab ();
+            widget.release_input ();
         }
     }
 
@@ -1340,22 +1140,9 @@ public class SpiceConsole : ConsoleView {
         return true;
     }
 
-    /* spice-gtk keeps a pixbuf of the guest framebuffer, at guest
-     * resolution. */
-    public override bool screenshot (string path) {
-        if (display == null) {
-            return false;
-        }
-        var pixbuf = display.get_pixbuf ();
-        if (pixbuf == null) {
-            return false;
-        }
-        try {
-            return pixbuf.save (path, "png");
-        } catch (Error e) {
-            report ("could not save the screenshot: %s".printf (e.message));
-            return false;
-        }
+    /* The guest's own pixels, at the guest's resolution. */
+    public override Gdk.Texture? picture () {
+        return display != null ? display.picture () : null;
     }
 
     // -- lifecycle -------------------------------------------------------------------
@@ -1366,9 +1153,7 @@ public class SpiceConsole : ConsoleView {
         }
         pending = true;
         panel.show_message (heading, detail, "network-offline-symbolic", false, null, true);
-        if (display != null) {
-            display.queue_draw ();
-        }
+        show_staleness ();
     }
 
     public override void clear_pending_state () {
@@ -1379,9 +1164,7 @@ public class SpiceConsole : ConsoleView {
         if (is_connected) {
             panel.hide_message ();
         }
-        if (display != null) {
-            display.queue_draw ();
-        }
+        show_staleness ();
     }
 
     /* SPICE does not always tear down promptly when a guest stops -- the
@@ -1397,9 +1180,7 @@ public class SpiceConsole : ConsoleView {
         release_input ();
         var state = GuestState.describe (status);
         panel.show_message (state.title, state.detail, state.icon, false);
-        if (display != null) {
-            display.queue_draw ();
-        }
+        show_staleness ();
     }
 
     private void on_closed (string reason) {
@@ -1410,9 +1191,7 @@ public class SpiceConsole : ConsoleView {
         is_connected = false;
         notify_monitors ();
         panel.show_message ("Connection closed", reason);
-        if (display != null) {
-            display.queue_draw ();
-        }
+        show_staleness ();
         report (reason);
         if (was_connected) {
             disconnected (reason);
@@ -1429,9 +1208,12 @@ public class SpiceConsole : ConsoleView {
         }
         give_back_heads ();
         closed = true;
-        if (toplevel_window != null && toplevel_handler != 0) {
-            SignalHandler.disconnect (toplevel_window, toplevel_handler);
-            toplevel_handler = 0;
+        if (clipboard != null) {
+            clipboard.detach ();
+            clipboard = null;
+        }
+        if (display != null) {
+            display.detach ();
         }
         if (usb != null) {
             usb.shutdown ();

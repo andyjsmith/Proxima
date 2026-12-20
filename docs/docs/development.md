@@ -9,7 +9,8 @@ sidebar_label: Developer documentation
 Building Proxima, running it from source, the test suite, how packages are
 made, and the design decisions that are not guessable from the code.
 
-Proxima is written in Vala on GTK 3, spice-gtk and GStreamer, and built with
+Proxima is written in Vala on GTK 4, spice-client-glib (the half of
+spice-gtk with no GTK in it) and GStreamer, and built with
 meson. Versions before 2.0 were Python; `settings.json`, saved passwords and
 the metadata block in guest notes are still read and written exactly as 1.x
 wrote them, so an upgrade keeps every connection and preference.
@@ -47,9 +48,11 @@ your real connections, and `PROXIMA_LOG_DIR` to keep its logs apart too.
 
 | | Packages |
 | --- | --- |
-| Debian/Ubuntu | `apt install build-essential valac meson ninja-build pkg-config libgtk-3-dev libspice-client-gtk-3.0-dev libgstreamer1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad glib-networking librsvg2-common` |
-| Windows (MSYS2 UCRT64) | `pacman -S mingw-w64-ucrt-x86_64-{gcc,vala,meson,ninja,pkgconf,gtk3,spice-gtk,gst-plugins-good,gst-plugins-bad,openh264,glib-networking,adwaita-icon-theme}` |
-| macOS (Homebrew) | `brew install meson vala pkgconf gtk+3 spice-gtk glib-networking adwaita-icon-theme hicolor-icon-theme librsvg` |
+| Debian/Ubuntu | `apt install build-essential valac meson ninja-build pkg-config libgtk-4-dev libspice-client-glib-2.0-dev libgstreamer1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad glib-networking librsvg2-common` |
+| Windows (MSYS2 UCRT64) | `pacman -S mingw-w64-ucrt-x86_64-{gcc,vala,meson,ninja,pkgconf,gtk4,spice-gtk,gst-plugins-good,gst-plugins-bad,openh264,glib-networking,adwaita-icon-theme}` |
+| macOS (Homebrew) | `brew install meson vala pkgconf gtk4 spice-gtk glib-networking adwaita-icon-theme hicolor-icon-theme librsvg` |
+
+GTK 4.14 or later is needed, which is Ubuntu 24.04, Debian 13 or newer.
 
 On Windows build from an MSYS2 UCRT64 shell, or with `C:\msys64\ucrt64\bin`
 first on `PATH`. MSYS2's spice-gtk pkg-config file names an introspection
@@ -87,8 +90,8 @@ theme is live, which is Adwaita. That is why a packaged build carries
 `share/icons/Adwaita`. Without it the buttons come up blank.
 
 ```
-gtk3-icon-browser        MSYS2: mingw-w64-ucrt-x86_64-gtk3
-                         Debian: apt install gtk-3-examples
+gtk4-icon-browser        MSYS2: mingw-w64-ucrt-x86_64-gtk4
+                         Debian: apt install gtk-4-examples
 ```
 
 Prefer the `-symbolic` variants. They recolour to match the theme, which is
@@ -155,7 +158,8 @@ module it copies (`objdump -p`, `ldd`, `otool -L`), so the codecs behind the
 GStreamer plugins come along exactly as GTK does. Linux leaves out what has to
 come from the host: glibc, the X11, Wayland and GL stack, fontconfig, ALSA and
 PulseAudio, the list `bundle-linux.sh` spells out. Build it on the oldest
-distribution it should run on; CI uses Ubuntu 22.04.
+distribution it should run on; CI uses Ubuntu 24.04, the oldest
+with GTK 4.14.
 
 GTK loads most of itself at run time from directories compiled into it on the
 build machine. `src/core/bundle.vala` points it at the bundle's own instead,
@@ -165,9 +169,9 @@ macOS fontconfig's configuration. A bundle is recognised by the
 `proxima-bundle` marker file the scripts write into its root, so a build tree
 is never mistaken for one.
 
-Two caches name files by absolute path: the pixbuf loaders' and, on Linux,
-GTK's input methods'. The scripts write them with an `@BUNDLE_ROOT@` token,
-and `bundle.vala` writes the real path into a copy in the config directory.
+The pixbuf loaders' cache names files by absolute path. The scripts write it
+with an `@BUNDLE_ROOT@` token, and `bundle.vala` writes the real path into a
+copy in the config directory.
 The GStreamer registry goes there too. Nothing writes to `Program Files` or
 `/opt`, so a registry inside the bundle would mean rescanning every plugin on
 every start.
@@ -252,7 +256,7 @@ Proxima says what virt-viewer's Displays menu says, that display N is enabled,
 and the guest's driver makes the head.
 
 **It is asked for twice.** Going full screen resizes the first head, and the
-config spice-gtk sends for that resize is built from the displays it knows
+config spice-glib sends for that resize is built from the displays it knows
 about, which does not include a head asked for and not yet created, so on some
 guests the first request is dropped. That was "it works if I go full screen
 twice". Asking only after the resize is not the answer either, because other
@@ -274,7 +278,7 @@ widget reports its own size through `resize-guest`.
 
 **A head's number is its display id.** The head list stays in channel order and
 is never rearranged to put the tab's own head first, because the index into it
-is the number spice-gtk and the guest's agent both use. The tab attaches to
+is the number spice-glib and the guest's agent both use. The tab attaches to
 whichever display channel turns up first, and on a two device guest that can be
 channel 1. `set_head_enabled` refuses to touch the head the tab is showing,
 whatever number it turns out to be.
@@ -285,7 +289,12 @@ a screen that is not there.
 
 ## Keyboard grabs
 
-spice-gtk grabs the keyboard while the display has focus, and on Windows that
+spice-gtk's own display widget exists only for GTK 3, so Proxima has its own:
+`src/ui/guest_view.vala` draws the screen and turns keys and pointer motion
+into what a guest expects, and `src/ui/spice_display.vala` connects that to
+the SPICE channels. VNC uses the same keyboard handling.
+
+The console grabs the keyboard while it has focus, and on Windows that
 grab is a low level hook that keeps taking keys after another window is
 focused. So the grab is tied to two things together: the pointer being over the
 console, and one of this console's windows being active. Without the second,

@@ -19,21 +19,21 @@ public class Meter : Gtk.Box {
         var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         var name = new Gtk.Label (label);
         name.xalign = 0;
-        name.get_style_context ().add_class ("summary-key");
-        header.pack_start (name, false, false, 0);
+        name.add_css_class ("summary-key");
+        Ui.pack (header, name);
 
         value = new Gtk.Label ("-");
         value.xalign = 1;
-        value.get_style_context ().add_class ("summary-value");
+        value.add_css_class ("summary-value");
         value.selectable = true;
-        header.pack_end (value, false, false, 0);
-        pack_start (header, false, false, 0);
+        Ui.pack_end (header, value);
+        Ui.pack (this, header);
 
         bar = new Gtk.ProgressBar ();
-        bar.get_style_context ().add_class ("meter");
+        bar.add_css_class ("meter");
         bar.show_text = false;
         bar.hexpand = true;
-        pack_start (bar, false, false, 0);
+        Ui.pack (this, bar);
     }
 
     public void set_reading (double fraction, string text) {
@@ -47,7 +47,7 @@ public class Meter : Gtk.Box {
     }
 }
 
-public class NodeSummary : Gtk.ScrolledWindow {
+public class NodeSummary : Ui.ScrolledPage {
     public const int HEADING_ICON = 24;
     public const int RRD_INTERVAL = 60;
 
@@ -78,8 +78,6 @@ public class NodeSummary : Gtk.ScrolledWindow {
     private Gtk.Button shell_button;
     private HashTable<string, Meter> meters = new HashTable<string, Meter> (str_hash, str_equal);
     private HashTable<string, Gtk.Label> values = new HashTable<string, Gtk.Label> (str_hash, str_equal);
-    private Gtk.Grid meter_grid;
-    private int meter_columns = 2;
     private Gtk.ComboBoxText timeframe_combo;
     private Graphs.TimeSeriesGraph cpu_graph;
     private Graphs.TimeSeriesGraph memory_graph;
@@ -88,15 +86,13 @@ public class NodeSummary : Gtk.ScrolledWindow {
     private Gtk.Frame pressure_frame;
 
     public NodeSummary () {
-        Object (hadjustment: null, vadjustment: null);
-        set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
         var outer = new Gtk.Box (Gtk.Orientation.VERTICAL, 12);
-        outer.border_width = 14;
-        outer.pack_start (build_heading (), false, false, 0);
-        outer.pack_start (build_meters (), false, false, 0);
-        outer.pack_start (build_details (), false, false, 0);
-        outer.pack_start (build_graphs (), true, true, 0);
-        add (outer);
+        Ui.border (outer, 14);
+        Ui.pack (outer, build_heading ());
+        Ui.pack (outer, build_meters ());
+        Ui.pack (outer, build_details ());
+        Ui.pack (outer, build_graphs (), true);
+        child = outer;
     }
 
     // -- construction ----------------------------------------------------
@@ -105,63 +101,48 @@ public class NodeSummary : Gtk.ScrolledWindow {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
         var heading = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         status_icon = new Gtk.Image ();
-        heading.pack_start (status_icon, false, false, 0);
+        Ui.pack (heading, status_icon);
         title = new Gtk.Label (null);
         title.xalign = 0;
         title.set_markup ("<b>No node selected</b>");
-        heading.pack_start (title, false, false, 0);
-        box.pack_start (heading, false, false, 0);
+        Ui.pack (heading, title);
+        Ui.pack (box, heading);
 
         subtitle = new Gtk.Label ("Select a node in the sidebar.");
         subtitle.xalign = 0;
-        subtitle.get_style_context ().add_class ("dim");
-        box.pack_start (subtitle, false, false, 0);
+        subtitle.add_css_class ("dim");
+        Ui.pack (box, subtitle);
 
         var actions = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         actions.halign = Gtk.Align.START;
-        shell_button = new Gtk.Button.with_label ("Open Shell");
-        shell_button.always_show_image = true;
-        shell_button.get_style_context ().add_class ("labelled-icon");
-        shell_button.image = new Gtk.Image.from_icon_name ("utilities-terminal-symbolic", Gtk.IconSize.BUTTON);
+        shell_button = new Gtk.Button ();
+        Ui.icon_and_label (shell_button, "utilities-terminal-symbolic", "Open Shell");
         shell_button.tooltip_text = "Open a terminal on the node itself, as the web interface's Shell does";
         shell_button.sensitive = false;
         shell_button.clicked.connect (() => open_shell ());
-        actions.pack_start (shell_button, false, false, 0);
-        box.pack_start (actions, false, false, 0);
+        Ui.pack (actions, shell_button);
+        Ui.pack (box, actions);
         return box;
     }
 
     /* Two columns of bars, collapsing to one when the tab is narrow: a bar
      * squeezed under 200px stops reading as a proportion. */
     private Gtk.Widget build_meters () {
-        meter_grid = new Gtk.Grid ();
-        meter_grid.row_spacing = 8;
-        meter_grid.column_spacing = 24;
-        meter_grid.column_homogeneous = true;
+        var flow = new Gtk.FlowBox ();
+        flow.selection_mode = Gtk.SelectionMode.NONE;
+        flow.row_spacing = 8;
+        flow.column_spacing = 24;
+        flow.homogeneous = true;
+        flow.min_children_per_line = 1;
+        flow.max_children_per_line = 2;
         for (int i = 0; i < METER_KEYS.length; i++) {
             var meter = new Meter (METER_LABELS[i]);
+            meter.set_size_request (250, -1);
             meters.insert (METER_KEYS[i], meter);
-            meter_grid.attach (meter, i % 2, i / 2, 1, 1);
+            flow.append (meter);
+            flow.get_child_at_index (i).focusable = false;
         }
-        meter_grid.size_allocate.connect ((allocation) => {
-            var wanted = allocation.width >= 560 ? 2 : 1;
-            if (wanted == meter_columns) {
-                return;
-            }
-            meter_columns = wanted;
-            // Re-laying out inside size-allocate asks for another allocation.
-            Idle.add (() => { relayout_meters (); return false; });
-        });
-        return meter_grid;
-    }
-
-    private void relayout_meters () {
-        for (int i = 0; i < METER_KEYS.length; i++) {
-            var meter = meters.lookup (METER_KEYS[i]);
-            meter_grid.remove (meter);
-            meter_grid.attach (meter, i % meter_columns, i / meter_columns, 1, 1);
-        }
-        meter_grid.show_all ();
+        return flow;
     }
 
     private Gtk.Widget build_details () {
@@ -171,12 +152,13 @@ public class NodeSummary : Gtk.ScrolledWindow {
         for (int row = 0; row < FIELD_KEYS.length; row++) {
             var name = new Gtk.Label (FIELD_LABELS[row]);
             name.xalign = 0;
-            name.get_style_context ().add_class ("summary-key");
+            name.add_css_class ("summary-key");
             var value = new Gtk.Label ("-");
             value.xalign = 0;
-            value.get_style_context ().add_class ("summary-value");
+            value.add_css_class ("summary-value");
             value.selectable = true;
             value.wrap = true;
+            value.natural_wrap_mode = Gtk.NaturalWrapMode.NONE;
             grid.attach (name, 0, row, 1, 1);
             grid.attach (value, 1, row, 1, 1);
             values.insert (FIELD_KEYS[row], value);
@@ -189,8 +171,8 @@ public class NodeSummary : Gtk.ScrolledWindow {
         var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         var label = new Gtk.Label ("History");
         label.xalign = 0;
-        label.get_style_context ().add_class ("summary-key");
-        header.pack_start (label, false, false, 0);
+        label.add_css_class ("summary-key");
+        Ui.pack (header, label);
 
         timeframe_combo = new Gtk.ComboBoxText ();
         for (int i = 0; i < TIMEFRAME_IDS.length; i++) {
@@ -198,8 +180,8 @@ public class NodeSummary : Gtk.ScrolledWindow {
         }
         timeframe_combo.active_id = timeframe;
         timeframe_combo.changed.connect (on_timeframe_changed);
-        header.pack_end (timeframe_combo, false, false, 0);
-        box.pack_start (header, false, false, 0);
+        Ui.pack_end (header, timeframe_combo);
+        Ui.pack (box, header);
 
         // CPU and IO delay share a plot: reading one without the other is how
         // a storage problem gets diagnosed as a busy CPU.
@@ -217,11 +199,11 @@ public class NodeSummary : Gtk.ScrolledWindow {
         foreach (var graph in new Graphs.TimeSeriesGraph[] { cpu_graph, pressure_graph, memory_graph,
                                                              network_graph }) {
             var frame = new Gtk.Frame (null);
-            frame.get_style_context ().add_class ("summary-preview");
-            frame.add (graph);
-            box.pack_start (frame, false, false, 0);
+            frame.add_css_class ("summary-preview");
+            frame.child = graph;
+            Ui.pack (box, frame);
             if (graph == pressure_graph) {
-                frame.no_show_all = true;
+                frame.visible = false;
                 graph.show ();
                 pressure_frame = frame;
             }

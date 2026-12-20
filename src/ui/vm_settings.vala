@@ -119,18 +119,18 @@ public class VMSettingsDialog : Gtk.Dialog {
     private Gtk.ComboBoxText vga_combo;
     private Gtk.Entry vga_memory;
     private Gtk.Box net_box;
-    private Gtk.FileChooserButton folder_button;
+    private Ui.FolderButton folder_button;
     private Gtk.CheckButton folder_ro;
 
     public VMSettingsDialog (Gtk.Window? parent, ProxmoxApi api, Guest guest, JsonValue? local = null) {
         Object (title: "Settings - %s".printf (guest.label), transient_for: parent, modal: true, use_header_bar: 0);
         this.api = api;
         this.guest = guest;
-        set_default_size (620, 520);
+        set_default_size (700, 680);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         apply_button = add_button ("Apply", RESPONSE_APPLY);
         save_button = add_button ("Save", Gtk.ResponseType.OK);
-        save_button.get_style_context ().add_class ("suggested-action");
+        save_button.add_css_class ("suggested-action");
         set_default_response (Gtk.ResponseType.OK);
 
         saved = copy_table (guest.settings);
@@ -169,29 +169,29 @@ public class VMSettingsDialog : Gtk.Dialog {
         nets = load_nets ();
 
         var notebook = new Gtk.Notebook ();
-        notebook.border_width = 8;
+        Ui.border (notebook, 8);
         notebook.append_page (hardware_page (), new Gtk.Label ("Hardware"));
         notebook.append_page (options_page (), new Gtk.Label ("Options"));
         notebook.append_page (manager_page (), new Gtk.Label ("Proxmox Manager"));
         var content = get_content_area ();
-        content.pack_start (notebook, true, true, 0);
+        Ui.pack (content, notebook, true);
 
         message = new Gtk.Label (null);
         message.xalign = 0;
-        message.get_style_context ().add_class ("dim");
+        message.add_css_class ("dim");
         message.wrap = true;
         message.margin_start = 12;
         message.margin_end = 12;
         message.margin_bottom = 6;
-        content.pack_start (message, false, false, 0);
+        Ui.pack (content, message);
 
         loading = false;
         sync_buttons ();
         Theme.decorate (this);
-        show_all ();
+        present ();
         response.connect (on_response);
         // The bridge lookup can land after the dialog is gone.
-        destroy.connect (() => alive = false);
+        Ui.on_closed (this, () => alive = false);
     }
 
     private static HashTable<string, string> copy_table (HashTable<string, string> source) {
@@ -224,7 +224,7 @@ public class VMSettingsDialog : Gtk.Dialog {
         var grid = new Gtk.Grid ();
         grid.row_spacing = 8;
         grid.column_spacing = 12;
-        grid.border_width = 12;
+        Ui.border (grid, 12);
         return grid;
     }
 
@@ -240,14 +240,14 @@ public class VMSettingsDialog : Gtk.Dialog {
         var label = new Gtk.Label (text);
         label.xalign = 0;
         label.wrap = true;
-        label.get_style_context ().add_class ("dim");
+        label.add_css_class ("dim");
         return label;
     }
 
     private static Gtk.Widget scrolled (Gtk.Widget child) {
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.set_policy (Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC);
-        scroll.add (child);
+        scroll.child = child;
         return scroll;
     }
 
@@ -484,16 +484,15 @@ public class VMSettingsDialog : Gtk.Dialog {
     }
 
     private void rebuild_nets () {
-        foreach (var child in net_box.get_children ()) {
+        foreach (var child in Ui.children (net_box)) {
             net_box.remove (child);
         }
         foreach (var entry in nets.data) {
-            net_box.pack_start (net_row (entry), false, false, 0);
+            Ui.pack (net_box, net_row (entry));
         }
         if (nets.length == 0) {
-            net_box.pack_start (dim_note ("No network devices."), false, false, 0);
+            Ui.pack (net_box, dim_note ("No network devices."));
         }
-        net_box.show_all ();
     }
 
     private Gtk.Widget net_row (NetEntry entry) {
@@ -505,7 +504,7 @@ public class VMSettingsDialog : Gtk.Dialog {
         name.xalign = 0;
         name.set_markup ("<b>%s</b>".printf (Markup.escape_text (entry.slot != "" ? entry.slot : "new")));
         name.width_chars = 5;
-        box.pack_start (name, false, false, 0);
+        Ui.pack (box, name);
 
         var model_combo = new Gtk.ComboBoxText ();
         var known = false;
@@ -543,7 +542,7 @@ public class VMSettingsDialog : Gtk.Dialog {
             sync_net_mtu (entry);
             sync_buttons ();
         });
-        box.pack_start (model_combo, false, false, 0);
+        Ui.pack (box, model_combo);
 
         // Editable: a bridge the node did not list must still be usable.
         var bridge = new Gtk.ComboBoxText.with_entry ();
@@ -561,7 +560,7 @@ public class VMSettingsDialog : Gtk.Dialog {
             sync_buttons ();
         });
         entry.bridge_widget = bridge;
-        box.pack_start (bridge, false, false, 0);
+        Ui.pack (box, bridge);
 
         var vlan = new Gtk.Entry ();
         vlan.width_chars = 5;
@@ -581,7 +580,7 @@ public class VMSettingsDialog : Gtk.Dialog {
             entry.pairs = Devices.set_pair (entry.pairs, "tag", text != "" ? text : null);
             sync_buttons ();
         });
-        box.pack_start (vlan, false, false, 0);
+        Ui.pack (box, vlan);
 
         var firewall = new Gtk.CheckButton.with_label ("Firewall");
         firewall.active = (Devices.get_pair (entry.pairs, "firewall", "0") ?? "0") == "1";
@@ -592,7 +591,7 @@ public class VMSettingsDialog : Gtk.Dialog {
             entry.pairs = Devices.set_pair (entry.pairs, "firewall", firewall.active ? "1" : "0");
             sync_buttons ();
         });
-        box.pack_start (firewall, false, false, 0);
+        Ui.pack (box, firewall);
 
         var connected = new Gtk.CheckButton.with_label ("Connected");
         connected.active = Devices.nic_connected (entry.pairs);
@@ -605,7 +604,7 @@ public class VMSettingsDialog : Gtk.Dialog {
             entry.pairs = Devices.set_nic_connected (entry.pairs, connected.active);
             sync_buttons ();
         });
-        box.pack_start (connected, false, false, 0);
+        Ui.pack (box, connected);
 
         var mtu = new Gtk.Entry ();
         mtu.width_chars = 5;
@@ -642,7 +641,7 @@ public class VMSettingsDialog : Gtk.Dialog {
         });
         entry.mtu_widget = mtu;
         sync_net_mtu (entry);
-        box.pack_start (mtu, false, false, 0);
+        Ui.pack (box, mtu);
 
         var address = new Gtk.Entry ();
         address.width_chars = 17;
@@ -668,18 +667,18 @@ public class VMSettingsDialog : Gtk.Dialog {
             address.set_icon_tooltip_text (Gtk.EntryIconPosition.SECONDARY,
                                            "Not a complete MAC address (AA:BB:CC:DD:EE:FF)");
         });
-        box.pack_start (address, false, false, 0);
+        Ui.pack (box, address);
 
         var remove = new Gtk.Button ();
-        remove.relief = Gtk.ReliefStyle.NONE;
-        remove.add (new Gtk.Image.from_icon_name ("list-remove-symbolic", Gtk.IconSize.MENU));
+        remove.has_frame = false;
+        remove.child = new Gtk.Image.from_icon_name ("list-remove-symbolic");
         remove.tooltip_text = "Remove this network device";
         remove.clicked.connect (() => {
             nets.remove (entry);
             rebuild_nets ();
             sync_buttons ();
         });
-        box.pack_end (remove, false, false, 0);
+        Ui.pack_end (box, remove);
         return box;
     }
 
@@ -1002,30 +1001,29 @@ public class VMSettingsDialog : Gtk.Dialog {
     private int folder_row (Gtk.Grid grid, int row, bool sensitive) {
         grid.attach (Dialogs.key_label ("Shared folder"), 0, row, 1, 1);
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        folder_button = new Gtk.FileChooserButton ("Folder to share with this guest",
-                                                   Gtk.FileChooserAction.SELECT_FOLDER);
+        folder_button = new Ui.FolderButton ("Folder to share with this guest");
         folder_button.hexpand = true;
         var current = local_values.get_str ("shared_folder");
         if (current != "") {
-            folder_button.set_filename (current);
+            folder_button.choose (current);
         }
-        folder_button.file_set.connect (() => {
+        folder_button.chosen.connect (() => {
             if (loading) {
                 return;
             }
-            local_values.set ("shared_folder", JsonValue.from_string (folder_button.get_filename () ?? ""));
+            local_values.set ("shared_folder", JsonValue.from_string (folder_button.path ?? ""));
             sync_buttons ();
         });
-        box.pack_start (folder_button, true, true, 0);
+        Ui.pack (box, folder_button, true);
 
         var clear = new Gtk.Button.with_label ("Clear");
         clear.tooltip_text = "Share no folder with this guest";
         clear.clicked.connect (() => {
-            folder_button.unselect_all ();
+            folder_button.choose (null);
             local_values.set ("shared_folder", JsonValue.from_string (""));
             sync_buttons ();
         });
-        box.pack_start (clear, false, false, 0);
+        Ui.pack (box, clear);
 
         folder_ro = new Gtk.CheckButton.with_label ("Read only");
         folder_ro.active = local_values.get_bool ("shared_folder_ro", true);
@@ -1037,7 +1035,7 @@ public class VMSettingsDialog : Gtk.Dialog {
             local_values.set ("shared_folder_ro", JsonValue.from_bool (folder_ro.active));
             sync_buttons ();
         });
-        box.pack_start (folder_ro, false, false, 0);
+        Ui.pack (box, folder_ro);
 
         folder_button.sensitive = sensitive;
         clear.sensitive = sensitive;

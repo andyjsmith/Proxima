@@ -10,15 +10,15 @@
 
 namespace Proxima {
 
-public class ConsoleWindow : Gtk.Window {
+public class ConsoleWindow : Gtk.Window, ShortcutHost {
     public ConsoleView? console;
     public string guest_key;
     public FullscreenController fullscreen_control;
 
     private unowned MainWindow main;
-    private Gtk.Toolbar bar;
+    private Ui.ToolBar bar;
     private Gtk.Overlay overlay;
-    private Gtk.ToolButton usb_item;
+    private Ui.ToolButton usb_item;
     private Toolbar.Controls action_items = new Toolbar.Controls ();
     private Toolbar.Controls snapshot_items = new Toolbar.Controls ();
 
@@ -28,9 +28,7 @@ public class ConsoleWindow : Gtk.Window {
         this.console = console;
         this.guest_key = guest.key;
         set_default_size (1100, 760);
-        delete_event.connect (() => { return_to_tabs (); return true; });
-        key_press_event.connect ((event) => fullscreen_control.handle_key_press (event));
-        key_release_event.connect ((event) => fullscreen_control.handle_key_release (event));
+        close_request.connect (() => { return_to_tabs (); return true; });
         // Alt-tabbing away must not leave the guest holding the keyboard.
         notify["is-active"].connect (() => {
             if (!is_active && this.console != null) {
@@ -39,12 +37,12 @@ public class ConsoleWindow : Gtk.Window {
         });
 
         var root = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-        add (root);
+        child = root;
         bar = build_toolbar ();
-        root.pack_start (bar, false, false, 0);
+        Ui.pack (root, bar);
         overlay = new Gtk.Overlay ();
-        overlay.add (console);
-        root.pack_start (overlay, true, true, 0);
+        overlay.child = console;
+        Ui.pack (root, overlay, true);
 
         var key = guest_key;
         fullscreen_control = new FullscreenController (
@@ -53,23 +51,22 @@ public class ConsoleWindow : Gtk.Window {
             action_items, (name) => main.run_action_for (key, name),
             snapshot_items, (which) => main.snapshot_action_for (key, which));
         fullscreen_control.set_title (guest.name);
+        fullscreen_control.watch_keys (this);
         Theme.decorate (this);
         update_sensitivity ();
     }
 
-    private Gtk.Toolbar build_toolbar () {
-        var toolbar = new Gtk.Toolbar ();
-        toolbar.toolbar_style = Gtk.ToolbarStyle.BOTH_HORIZ;
-        toolbar.icon_size = Gtk.IconSize.SMALL_TOOLBAR;
+    private Ui.ToolBar build_toolbar () {
+        var toolbar = new Ui.ToolBar ();
         var key = guest_key;
         Toolbar.add_power_buttons (toolbar, action_items, (name) => main.run_action_for (key, name));
-        toolbar.insert (new Gtk.SeparatorToolItem (), -1);
+        toolbar.separate ();
         Toolbar.add_snapshot_buttons (toolbar, snapshot_items, (which) => main.snapshot_action_for (key, which));
-        toolbar.insert (new Gtk.SeparatorToolItem (), -1);
+        toolbar.separate ();
 
         var send = Toolbar.send_key_button ((keys) => send_key (keys));
         send.sensitive = true;
-        toolbar.insert (send, -1);
+        toolbar.append (send);
 
         // The main window offers this on the VM menu, which a pop-out lacks.
         usb_item = Toolbar.tool_button ("USB", "drive-removable-media-symbolic", "Share a USB device with this guest");
@@ -78,24 +75,25 @@ public class ConsoleWindow : Gtk.Window {
                 main.open_usb_dialog (console);
             }
         });
-        toolbar.insert (usb_item, -1);
+        toolbar.append (usb_item);
 
         var full = Toolbar.tool_button ("Full Screen", "view-fullscreen-symbolic", "Full screen (Ctrl+Alt+Enter)");
         full.sensitive = true;
         full.clicked.connect (() => fullscreen_control.toggle ());
-        toolbar.insert (full, -1);
+        toolbar.append (full);
 
-        var spacer = new Gtk.SeparatorToolItem ();
-        spacer.draw = false;
-        spacer.set_expand (true);
-        toolbar.insert (spacer, -1);
+        toolbar.spring ();
 
         var back = Toolbar.tool_button ("Return to Tabs", "view-restore-symbolic",
                                         "Put this console back in the main window");
         back.sensitive = true;
         back.clicked.connect (return_to_tabs);
-        toolbar.insert (back, -1);
+        toolbar.append (back);
         return toolbar;
+    }
+
+    public bool guest_shortcut (uint scancode) {
+        return fullscreen_control.handle_scancode (scancode);
     }
 
     public void update_sensitivity () {
@@ -107,12 +105,8 @@ public class ConsoleWindow : Gtk.Window {
 
     /* Swap in a rebuilt console without disturbing the window. */
     public void replace_console (ConsoleView next) {
-        if (console != null && console.get_parent () == overlay) {
-            overlay.remove (console);
-        }
         console = next;
-        overlay.add (next);
-        next.show_all ();
+        overlay.child = next;
         update_sensitivity ();
     }
 
@@ -132,7 +126,7 @@ public class ConsoleWindow : Gtk.Window {
         var held = console;
         console = null;
         fullscreen_control.leave ();
-        overlay.remove (held);
+        overlay.child = null;
         main.reclaim_console (guest_key, held);
         destroy ();
     }

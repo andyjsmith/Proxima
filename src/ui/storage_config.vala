@@ -36,44 +36,43 @@ public class StorageConfigDialog : Gtk.Dialog {
 
         var add_button = new Gtk.MenuButton ();
         add_button.label = "Add";
-        var add_menu = new Gtk.Menu ();
+        var add_menu = new Ui.Menu ();
         for (int i = 0; i < StorageTypes.KINDS.length[0]; i++) {
             var kind = StorageTypes.KINDS[i, 0];
-            var item = new Gtk.MenuItem.with_label (StorageTypes.KINDS[i, 1]);
-            item.activate.connect (() => add_storage (kind));
+            var item = new Ui.MenuItem.with_label (StorageTypes.KINDS[i, 1]);
+            item.chosen.connect (() => add_storage (kind));
             add_menu.append (item);
         }
-        add_menu.show_all ();
-        add_button.popup = add_menu;
+        add_menu.attach (add_button);
         var edit = new Gtk.Button.with_label ("Edit...");
         edit.clicked.connect (edit_selected);
         var toggle = new Gtk.Button.with_label ("Enable/Disable");
         toggle.clicked.connect (toggle_selected);
         var remove = new Gtk.Button.with_label ("Remove");
-        remove.get_style_context ().add_class ("destructive-action");
+        remove.add_css_class ("destructive-action");
         remove.tooltip_text = "Remove the definition. Nothing stored on it is deleted.";
         remove.clicked.connect (remove_selected);
         var actions = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        actions.pack_start (add_button, false, false, 0);
-        actions.pack_start (edit, false, false, 0);
-        actions.pack_start (toggle, false, false, 0);
-        actions.pack_end (remove, false, false, 0);
+        Ui.pack (actions, add_button);
+        Ui.pack (actions, edit);
+        Ui.pack (actions, toggle);
+        Ui.pack_end (actions, remove);
 
         status = new Gtk.Label (null);
         status.xalign = 0;
         status.wrap = true;
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
-        scroll.add (view);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
+        scroll.child = view;
         var box = get_content_area ();
         box.spacing = 6;
-        box.border_width = 8;
+        Ui.border (box, 8);
         busy = new Busy (scroll);
-        box.pack_start (busy, true, true, 0);
-        box.pack_start (actions, false, false, 0);
-        box.pack_start (status, false, false, 0);
+        Ui.pack (box, busy, true);
+        Ui.pack (box, actions);
+        Ui.pack (box, status);
         Theme.decorate (this);
-        show_all ();
+        present ();
         load ();
     }
 
@@ -127,7 +126,7 @@ public class StorageConfigDialog : Gtk.Dialog {
 
     private void add_storage (string kind) {
         var dialog = new StorageEditDialog (this, api, node, kind, null);
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             var form = dialog.form ();
             Background.run ("create-storage", () => { api.create_storage (form); }, (problem) => {
                 if (problem != null) {
@@ -152,7 +151,7 @@ public class StorageConfigDialog : Gtk.Dialog {
                 return;
             }
             var dialog = new StorageEditDialog (this, api, node, type, existing);
-            if (dialog.run () == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
                 var form = dialog.form ();
                 Background.run ("update-storage", () => { api.update_storage (id, form); }, (failure) => {
                     if (failure != null) {
@@ -236,7 +235,7 @@ public class StorageEditDialog : Gtk.Dialog {
         set_default_size (560, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         ok = add_button (existing == null ? "Add" : "Save", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
 
         var grid = new FormGrid ();
         id_entry = new Gtk.Entry ();
@@ -307,7 +306,7 @@ public class StorageEditDialog : Gtk.Dialog {
                 check.active = existing != null ? id in content_set : (id == "images" || id == "rootdir");
                 check.toggled.connect (validate);
                 content_checks.insert (id, check);
-                flow.add (check);
+                flow.append (check);
             }
             grid.add_wide (flow);
         }
@@ -342,14 +341,14 @@ public class StorageEditDialog : Gtk.Dialog {
         }
 
         message = grid.add_note ("");
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
         scroll.propagate_natural_height = true;
         scroll.max_content_height = 620;
-        scroll.add (grid);
-        get_content_area ().pack_start (scroll, true, true, 0);
+        scroll.child = grid;
+        Ui.pack (get_content_area (), scroll, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
         validate ();
     }
 
@@ -403,8 +402,8 @@ public class StorageEditDialog : Gtk.Dialog {
         button.tooltip_text = "Ask the node what is there";
         button.clicked.connect (() => run_scan (key, scan));
         var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        row.pack_start (combo, true, true, 0);
-        row.pack_start (button, false, false, 0);
+        Ui.pack (row, combo, true);
+        Ui.pack (row, button);
         row.sensitive = existing == null;
         grid.add_row (label, row);
     }

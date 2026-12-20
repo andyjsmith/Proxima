@@ -1,5 +1,5 @@
 /* Line charts drawn with cairo, for the figures a node reports over time --
- * GTK 3 has no chart widget, but a drawing area and
+ * GTK has no chart widget, but a drawing area and
  * cairo are all a line over a time axis needs.
  *
  * Nothing here knows what it is drawing: a Series is a name, a colour and
@@ -148,18 +148,17 @@ public class TimeSeriesGraph : Gtk.DrawingArea {
         this.fill = fill;
         set_size_request (-1, int.max (MIN_HEIGHT, height));
         hexpand = true;
-        add_events (Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
-                    | Gdk.EventMask.LEAVE_NOTIFY_MASK);
-        motion_notify_event.connect ((event) => {
-            hover = event.x;
+        set_draw_func ((area, context, width, height) => paint (context, width, height));
+        var motion = new Gtk.EventControllerMotion ();
+        motion.motion.connect ((x, y) => {
+            hover = x;
             queue_draw ();
-            return false;
         });
-        leave_notify_event.connect (() => {
+        motion.leave.connect (() => {
             hover = -1;
             queue_draw ();
-            return false;
         });
+        add_controller (motion);
     }
 
     public void set_series (Series[] next) {
@@ -223,10 +222,8 @@ public class TimeSeriesGraph : Gtk.DrawingArea {
         context.set_source_rgba (colour.red, colour.green, colour.blue, alpha);
     }
 
-    public override bool draw (Cairo.Context context) {
-        var width = get_allocated_width ();
-        var height = get_allocated_height ();
-        var colour = get_style_context ().get_color (Gtk.StateFlags.NORMAL);
+    private void paint (Cairo.Context context, int width, int height) {
+        var colour = get_color ();
         var alpha = colour.alpha;
         var layout = label_layout ("Sans 8");
 
@@ -252,7 +249,7 @@ public class TimeSeriesGraph : Gtk.DrawingArea {
             layout.get_pixel_size (out text_w, out text_h);
             context.move_to (plot_x + (plot_w - text_w) / 2, plot_y + (plot_h - text_h) / 2);
             Pango.cairo_show_layout (context, layout);
-            return false;
+            return;
         }
 
         var top = ceiling ();
@@ -262,7 +259,6 @@ public class TimeSeriesGraph : Gtk.DrawingArea {
             draw_series (context, line, plot_x, plot_y, plot_w, plot_h, first, last, top);
         }
         draw_hover (context, layout, colour, alpha, plot_x, plot_y, plot_w, plot_h, first, last);
-        return false;
     }
 
     /* Series names along the top, right aligned, swatch first. */

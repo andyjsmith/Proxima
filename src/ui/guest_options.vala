@@ -153,7 +153,7 @@ public class GuestOptionsDialog : Gtk.Dialog {
         set_default_size (620, 560);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var ok = add_button ("Save", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
 
         notebook = new Gtk.Notebook ();
         notebook.append_page (scrolled_page (general_page ()), new Gtk.Label ("General"));
@@ -175,21 +175,21 @@ public class GuestOptionsDialog : Gtk.Dialog {
         message = new Gtk.Label (null);
         message.xalign = 0;
         message.wrap = true;
-        message.margin = 6;
+        Ui.border (message, 6);
         var box = get_content_area ();
-        box.pack_start (notebook, true, true, 0);
-        box.pack_start (message, false, false, 0);
+        Ui.pack (box, notebook, true);
+        Ui.pack (box, message);
         Theme.decorate (this);
-        show_all ();
+        present ();
         if (guest.running) {
             Forms.say (message, "Some changes to a running guest wait until it is next restarted.", false);
         }
     }
 
     private static Gtk.Widget scrolled_page (Gtk.Widget child) {
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
-        scroll.add (child);
+        scroll.child = child;
         return scroll;
     }
 
@@ -362,7 +362,7 @@ public class GuestOptionsDialog : Gtk.Dialog {
                 return;
             }
             var dialog = new ContainerNicDialog (this, api, guest.node, slot, null);
-            if (dialog.run () == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
                 append_net (slot, dialog.value);
             }
             dialog.destroy ();
@@ -377,7 +377,7 @@ public class GuestOptionsDialog : Gtk.Dialog {
             string key, raw;
             model.get (iter, 0, out key, 1, out raw);
             var dialog = new ContainerNicDialog (this, api, guest.node, key, raw);
-            if (dialog.run () == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
                 nets.set (iter, 1, dialog.value, 2, summary (dialog.value));
             }
             dialog.destroy ();
@@ -392,16 +392,16 @@ public class GuestOptionsDialog : Gtk.Dialog {
             }
         });
         var buttons = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        buttons.pack_start (add, false, false, 0);
-        buttons.pack_start (edit, false, false, 0);
-        buttons.pack_end (remove, false, false, 0);
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
-        scroll.add (view);
+        Ui.pack (buttons, add);
+        Ui.pack (buttons, edit);
+        Ui.pack_end (buttons, remove);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
+        scroll.child = view;
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
-        box.border_width = 12;
-        box.pack_start (scroll, true, true, 0);
-        box.pack_start (buttons, false, false, 0);
+        Ui.border (box, 12);
+        Ui.pack (box, scroll, true);
+        Ui.pack (box, buttons);
         return box;
     }
 
@@ -537,7 +537,7 @@ public class ContainerNicDialog : Gtk.Dialog {
         set_default_size (480, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         ok = add_button ("OK", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         pairs = Devices.parse_pairs (current);
         var grid = new FormGrid ();
         name_entry = entry (grid, "Name in the container", Devices.get_pair (pairs, "name", "eth" + key.substring (3)));
@@ -577,9 +577,9 @@ public class ContainerNicDialog : Gtk.Dialog {
         foreach (var widget in new Gtk.Widget[] { v4_mode, v6_mode }) {
             ((Gtk.ComboBox) widget).changed.connect (validate);
         }
-        get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
         validate ();
     }
 

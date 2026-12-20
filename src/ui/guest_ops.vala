@@ -17,7 +17,7 @@ public class BackupDialog : Gtk.Dialog {
         set_default_size (460, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var ok = add_button ("Back Up", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         storage = new StoragePicker (api, "backup");
         storage.load (guest.node);
@@ -39,9 +39,9 @@ public class BackupDialog : Gtk.Dialog {
         grid.add_wide (protect_check, "Never pruned, and cannot be deleted until this is cleared");
         prune_check = new Gtk.CheckButton.with_label ("Prune older backups by the storage's retention");
         grid.add_wide (prune_check);
-        get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
     }
 
     public string storage_id { owned get { return storage.storage; } }
@@ -74,7 +74,7 @@ public class RestoreDialog : Gtk.Dialog {
         set_default_size (480, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         ok = add_button ("Restore", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         grid.add_row ("Backup", new Gtk.Label (GuestConfig.volume_name (volid)) { xalign = 0, selectable = true,
                                                                                 ellipsize = Pango.EllipsizeMode.MIDDLE });
@@ -93,9 +93,9 @@ public class RestoreDialog : Gtk.Dialog {
         start_check = new Gtk.CheckButton.with_label ("Start after restoring");
         grid.add_wide (start_check);
         message = grid.add_note ("");
-        get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
         validate ();
         if (original <= 0) {
             int64 next = -1;
@@ -194,27 +194,27 @@ public class GuestBackupsDialog : Gtk.Dialog {
         var restore_button = new Gtk.Button.with_label ("Restore...");
         restore_button.clicked.connect (restore);
         var remove = new Gtk.Button.with_label ("Delete");
-        remove.get_style_context ().add_class ("destructive-action");
+        remove.add_css_class ("destructive-action");
         remove.clicked.connect (delete_selected);
         var actions = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        actions.pack_start (backup, false, false, 0);
-        actions.pack_start (restore_button, false, false, 0);
-        actions.pack_end (remove, false, false, 0);
+        Ui.pack (actions, backup);
+        Ui.pack (actions, restore_button);
+        Ui.pack_end (actions, remove);
 
         status = new Gtk.Label (null);
         status.xalign = 0;
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
-        scroll.add (view);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
+        scroll.child = view;
         var box = get_content_area ();
         box.spacing = 6;
-        box.border_width = 8;
+        Ui.border (box, 8);
         busy = new Busy (scroll);
-        box.pack_start (busy, true, true, 0);
-        box.pack_start (actions, false, false, 0);
-        box.pack_start (status, false, false, 0);
+        Ui.pack (box, busy, true);
+        Ui.pack (box, actions);
+        Ui.pack (box, status);
         Theme.decorate (this);
-        show_all ();
+        present ();
         load ();
     }
 
@@ -318,7 +318,7 @@ public class MigrateDialog : Gtk.Dialog {
         set_default_size (480, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         ok = add_button ("Migrate", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         ok.sensitive = false;
         var grid = new FormGrid ();
         grid.add_row ("From", new Gtk.Label (guest.node) { xalign = 0 });
@@ -338,9 +338,9 @@ public class MigrateDialog : Gtk.Dialog {
         storage = new StoragePicker (api, guest.is_container ? "rootdir" : "images", true, "Same as now");
         grid.add_row ("Target storage", storage, "Only for disks on local storage, which have to be copied");
         message = grid.add_note ("");
-        get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
 
         Node[] nodes = {};
         Background.run ("migrate-nodes", () => { nodes = api.nodes (); }, (problem) => {

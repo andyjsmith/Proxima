@@ -47,16 +47,16 @@ public class SettingsDialog : Gtk.Dialog {
         set_default_size (520, -1);
 
         var notebook = new Gtk.Notebook ();
-        notebook.border_width = 8;
+        Ui.border (notebook, 8);
         notebook.append_page (appearance_page (), new Gtk.Label ("Appearance"));
         notebook.append_page (console_page (), new Gtk.Label ("Console"));
         notebook.append_page (behaviour_page (), new Gtk.Label ("Behaviour"));
         notebook.append_page (polling_page (), new Gtk.Label ("Polling"));
-        get_content_area ().pack_start (notebook, true, true, 0);
+        Ui.pack (get_content_area (), notebook, true);
 
         loading = false;
         Theme.decorate (this);
-        show_all ();
+        present ();
         response.connect (() => {
             config.save ();
             destroy ();
@@ -69,7 +69,7 @@ public class SettingsDialog : Gtk.Dialog {
         var grid = new Gtk.Grid ();
         grid.row_spacing = 8;
         grid.column_spacing = 12;
-        grid.border_width = 12;
+        Ui.border (grid, 12);
         return grid;
     }
 
@@ -85,7 +85,7 @@ public class SettingsDialog : Gtk.Dialog {
         var label = new Gtk.Label (text);
         label.xalign = 0;
         label.wrap = true;
-        label.get_style_context ().add_class ("dim");
+        label.add_css_class ("dim");
         return label;
     }
 
@@ -200,7 +200,7 @@ public class SettingsDialog : Gtk.Dialog {
         status.xalign = 0;
         status.wrap = true;
         if (hinting_ok) {
-            status.get_style_context ().add_class ("dim");
+            status.add_css_class ("dim");
             status.label = "Backend: %s. Hinting active.".printf (backend);
         } else {
             status.set_markup ("<span foreground='#e0913a'>Backend: %s. Hinting ignored - select FreeType and restart.</span>"

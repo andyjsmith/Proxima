@@ -12,7 +12,8 @@ namespace TabView {
     public const string SUMMARY = "summary";
 }
 
-public class ViewTab : Gtk.Stack {
+public class ViewTab : Gtk.Box {
+    private Gtk.Stack sides = new Gtk.Stack ();
     // What the page is about. Both exist on both kinds of tab, so nothing
     // has to ask which kind it holds before reading one.
     public string? guest_key = null;
@@ -31,23 +32,25 @@ public class ViewTab : Gtk.Stack {
     public bool chosen = false;
 
     public ViewTab (Gtk.Widget summary, string initial = TabView.SUMMARY) {
-        transition_type = Gtk.StackTransitionType.CROSSFADE;
-        transition_duration = 100;
+        sides.hexpand = true;
+        sides.vexpand = true;
+        append (sides);
+        sides.transition_type = Gtk.StackTransitionType.CROSSFADE;
+        sides.transition_duration = 100;
         this.summary = summary;
-        // The wanted side first: a stack shows the first child to become
-        // visible, at show_all(), whatever was asked for before then.
+        // The wanted side first: a stack shows the first child it is given.
         if (initial == TabView.CONSOLE) {
-            add_named (console_side, TabView.CONSOLE);
-            add_named (summary, TabView.SUMMARY);
+            sides.add_named (console_side, TabView.CONSOLE);
+            sides.add_named (summary, TabView.SUMMARY);
         } else {
-            add_named (summary, TabView.SUMMARY);
-            add_named (console_side, TabView.CONSOLE);
+            sides.add_named (summary, TabView.SUMMARY);
+            sides.add_named (console_side, TabView.CONSOLE);
         }
-        visible_child_name = initial;
+        sides.visible_child_name = initial;
     }
 
     public string view {
-        owned get { return visible_child_name ?? TabView.SUMMARY; }
+        owned get { return sides.visible_child_name ?? TabView.SUMMARY; }
     }
 
     public void show_view (string name, bool by_user = false) {
@@ -66,7 +69,7 @@ public class ViewTab : Gtk.Stack {
         if (wanted == TabView.SUMMARY) {
             leaving_console ();
         }
-        visible_child_name = wanted;
+        sides.visible_child_name = wanted;
         if (wanted == TabView.CONSOLE) {
             focus_console ();
         }
@@ -87,8 +90,7 @@ public class ViewTab : Gtk.Stack {
         }
         console = next;
         if (next != null) {
-            console_side.pack_start (next, true, true, 0);
-            next.show_all ();
+            Ui.pack (console_side, next, true);
         }
         return old;
     }
@@ -101,7 +103,7 @@ public class ViewTab : Gtk.Stack {
         }
         console = null;
         // With the console gone there is genuinely nothing on that side.
-        visible_child_name = TabView.SUMMARY;
+        sides.visible_child_name = TabView.SUMMARY;
         return taken;
     }
 
@@ -157,33 +159,34 @@ public class GuestTab : ViewTab {
     }
 
     /* Best effort: a console never realised has no picture to give. */
-    public Gdk.Pixbuf? capture_preview () {
-        if (console == null || !console.get_realized () || console.is_placeholder) {
+    public Gdk.Texture? capture_preview () {
+        if (console == null || !console.get_mapped () || console.is_placeholder) {
             return null;
         }
-        var window = console.get_window ();
-        if (window == null) {
-            return null;
+        var screen = console.picture ();
+        if (screen != null) {
+            guest_summary.set_preview (screen);
+            return screen;
         }
-        var width = console.get_allocated_width ();
-        var height = console.get_allocated_height ();
+        // A terminal has no picture but the one on screen.
+        var width = console.get_width ();
+        var height = console.get_height ();
         if (width < 16 || height < 16) {
             return null;
         }
-        // A widget without a window of its own draws on its parent's, at
-        // its allocation's offset.
-        int x = 0, y = 0;
-        if (!console.get_has_window ()) {
-            Gtk.Allocation allocation;
-            console.get_allocation (out allocation);
-            x = allocation.x;
-            y = allocation.y;
+        var snapshot = new Gtk.Snapshot ();
+        new Gtk.WidgetPaintable (console).snapshot (snapshot, width, height);
+        var node = snapshot.to_node ();
+        var native = console.get_native ();
+        var renderer = native != null ? native.get_renderer () : null;
+        if (node == null || renderer == null) {
+            return null;
         }
-        var pixbuf = Gdk.pixbuf_get_from_window (window, x, y, width, height);
-        if (pixbuf != null) {
-            guest_summary.set_preview (pixbuf);
-        }
-        return pixbuf;
+        var bounds = Graphene.Rect ();
+        bounds.init (0, 0, width, height);
+        var texture = renderer.render_texture (node, bounds);
+        guest_summary.set_preview (texture);
+        return texture;
     }
 }
 

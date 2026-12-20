@@ -25,10 +25,10 @@ public class SimpleList : Busy {
             column.expand = i == expand;
             view.append_column (column);
         }
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
-        scroll.add (view);
-        add (scroll);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
+        scroll.child = view;
+        child = scroll;
     }
 
     public void append (string[] values) {
@@ -75,7 +75,7 @@ public class NodeWindow : Gtk.Window {
 
     public NodeWindow (MainWindow main, ProxmoxApi api, string node_key) {
         var name = node_key.split ("/", 2)[1];
-        Object (title: "Manage Node - %s".printf (name), transient_for: main, type: Gtk.WindowType.TOPLEVEL);
+        Object (title: "Manage Node - %s".printf (name), transient_for: main);
         this.main = main;
         this.api = api;
         this.node = name;
@@ -97,37 +97,35 @@ public class NodeWindow : Gtk.Window {
 
         var power = new Gtk.MenuButton ();
         power.label = "Power";
-        var menu = new Gtk.Menu ();
+        var menu = new Ui.Menu ();
         string[,] items = {
             { "startall", "Start Guests Marked Start-at-Boot" }, { "stopall", "Shut Down All Guests" },
             { "", "" }, { "reboot", "Reboot Node..." }, { "shutdown", "Shut Down Node..." },
         };
         for (int i = 0; i < items.length[0]; i++) {
             if (items[i, 0] == "") {
-                menu.append (new Gtk.SeparatorMenuItem ());
+                menu.separate ();
                 continue;
             }
             var action = items[i, 0];
-            var item = new Gtk.MenuItem.with_label (items[i, 1]);
-            item.activate.connect (() => power_action (action));
+            var item = new Ui.MenuItem.with_label (items[i, 1]);
+            item.chosen.connect (() => power_action (action));
             menu.append (item);
         }
-        menu.show_all ();
-        power.popup = menu;
-        power.margin = 4;
+        menu.attach (power);
+        Ui.border (power, 4);
         notebook.set_action_widget (power, Gtk.PackType.END);
-        power.show ();
 
         status = new Gtk.Label (null);
         status.xalign = 0;
         status.ellipsize = Pango.EllipsizeMode.END;
-        status.margin = 6;
+        Ui.border (status, 6);
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-        box.pack_start (notebook, true, true, 0);
-        box.pack_start (status, false, false, 0);
-        add (box);
+        Ui.pack (box, notebook, true);
+        Ui.pack (box, status);
+        child = box;
         Theme.decorate (this);
-        show_all ();
+        present ();
         load_services ();
         load_network ();
         load_updates ();
@@ -141,15 +139,15 @@ public class NodeWindow : Gtk.Window {
     private static Gtk.Box page (Gtk.Widget list, Gtk.Widget[] left, Gtk.Widget[] right = {}) {
         var actions = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         foreach (var widget in left) {
-            actions.pack_start (widget, false, false, 0);
+            Ui.pack (actions, widget);
         }
         foreach (var widget in right) {
-            actions.pack_end (widget, false, false, 0);
+            Ui.pack_end (actions, widget);
         }
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
-        box.border_width = 8;
-        box.pack_start (list, true, true, 0);
-        box.pack_start (actions, false, false, 0);
+        Ui.border (box, 8);
+        Ui.pack (box, list, true);
+        Ui.pack (box, actions);
         return box;
     }
 
@@ -157,13 +155,13 @@ public class NodeWindow : Gtk.Window {
         var b = new Gtk.Button.with_label (label);
         b.clicked.connect (() => callback ());
         if (destructive) {
-            b.get_style_context ().add_class ("destructive-action");
+            b.add_css_class ("destructive-action");
         }
         return b;
     }
 
     private static Gtk.Button refresh_button (owned MenuCallback callback) {
-        var b = new Gtk.Button.from_icon_name ("view-refresh-symbolic", Gtk.IconSize.BUTTON);
+        var b = new Gtk.Button.from_icon_name ("view-refresh-symbolic");
         b.tooltip_text = "Refresh";
         b.clicked.connect (() => callback ());
         return b;
@@ -228,8 +226,8 @@ public class NodeWindow : Gtk.Window {
         interfaces.view.row_activated.connect (() => edit_interface ());
         network_pending = new Gtk.InfoBar ();
         network_pending.message_type = Gtk.MessageType.INFO;
-        network_pending.get_content_area ().add (new Gtk.Label ("Changes made here are staged. Apply them to make "
-                                                                + "them live, or revert them."));
+        network_pending.add_child (new Gtk.Label ("Changes made here are staged. Apply them to make "
+                                                        + "them live, or revert them."));
         network_pending.add_button ("Revert", 2);
         network_pending.add_button ("Apply Configuration", 1);
         network_pending.response.connect ((id) => {
@@ -257,23 +255,22 @@ public class NodeWindow : Gtk.Window {
         });
         var add = new Gtk.MenuButton ();
         add.label = "Create";
-        var menu = new Gtk.Menu ();
+        var menu = new Ui.Menu ();
         string[,] kinds = {
             { "bridge", "Linux Bridge" }, { "bond", "Linux Bond" }, { "vlan", "Linux VLAN" },
             { "OVSBridge", "OVS Bridge" },
         };
         for (int i = 0; i < kinds.length[0]; i++) {
             var kind = kinds[i, 0];
-            var item = new Gtk.MenuItem.with_label (kinds[i, 1]);
-            item.activate.connect (() => create_interface (kind));
+            var item = new Ui.MenuItem.with_label (kinds[i, 1]);
+            item.chosen.connect (() => create_interface (kind));
             menu.append (item);
         }
-        menu.show_all ();
-        add.popup = menu;
+        menu.attach (add);
         var box = page (interfaces, { add, button ("Edit...", edit_interface) },
                         { refresh_button (load_network), button ("Remove", remove_interface, true) });
-        box.pack_start (network_pending, false, false, 0);
-        box.reorder_child (network_pending, 0);
+        Ui.pack (box, network_pending);
+        box.reorder_child_after (network_pending, null);
         return box;
     }
 
@@ -299,7 +296,7 @@ public class NodeWindow : Gtk.Window {
 
     private void create_interface (string kind) {
         var dialog = new InterfaceDialog (this, kind, null);
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             var data = dialog.form ();
             Background.run ("net-create", () => { api.create_interface (node, data); }, (problem) => {
                 if (problem != null) {
@@ -324,7 +321,7 @@ public class NodeWindow : Gtk.Window {
         }
         var iface = row.get_str ("iface");
         var dialog = new InterfaceDialog (this, row.get_str ("type"), row);
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             var data = dialog.form ();
             Background.run ("net-edit", () => { api.update_interface (node, iface, data); }, (problem) => {
                 if (problem != null) {
@@ -380,23 +377,27 @@ public class NodeWindow : Gtk.Window {
         var toggle = button ("Enable/Disable", toggle_repository);
         var standard = new Gtk.MenuButton ();
         standard.label = "Add Standard";
-        repositories_menu = new Gtk.Menu ();
-        standard.popup = repositories_menu;
+        repositories_menu = new Ui.Menu ();
+        repositories_menu.attach (standard);
 
         var paned = new Gtk.Paned (Gtk.Orientation.VERTICAL);
-        paned.pack1 (page (updates, { refresh, upgrade }, { refresh_button (load_updates) }), true, false);
+        paned.start_child = page (updates, { refresh, upgrade }, { refresh_button (load_updates) });
+        paned.resize_start_child = true;
+        paned.shrink_start_child = false;
         var repo_box = page (repositories, { toggle, standard });
         var heading = new Gtk.Label ("<b>Repositories</b>");
         heading.use_markup = true;
         heading.xalign = 0;
-        repo_box.pack_start (heading, false, false, 0);
-        repo_box.reorder_child (heading, 0);
-        paned.pack2 (repo_box, true, false);
+        Ui.pack (repo_box, heading);
+        repo_box.reorder_child_after (heading, null);
+        paned.end_child = repo_box;
+        paned.resize_end_child = true;
+        paned.shrink_end_child = false;
         paned.position = 300;
         return paned;
     }
 
-    private Gtk.Menu repositories_menu;
+    private Ui.Menu repositories_menu;
 
     private void load_updates () {
         JsonValue[] rows = {};
@@ -442,17 +443,15 @@ public class NodeWindow : Gtk.Window {
                 index++;
             }
         }
-        foreach (var child in repositories_menu.get_children ()) {
-            child.destroy ();
-        }
+        repositories_menu.clear ();
         foreach (var standard in repos.get_array ("standard-repos").items ()) {
             var handle = standard.get_str ("handle");
             var configured = standard.has ("status");
-            var item = new Gtk.MenuItem.with_label ("%s%s".printf (standard.get_str ("name", handle),
+            var item = new Ui.MenuItem.with_label ("%s%s".printf (standard.get_str ("name", handle),
                                                                    configured ? " (configured)" : ""));
             item.sensitive = !configured;
             item.tooltip_text = standard.get_str ("description");
-            item.activate.connect (() => {
+            item.chosen.connect (() => {
                 Background.run ("repo-add", () => { api.add_standard_repository (node, handle); }, (problem) => {
                     if (problem != null) {
                         Dialogs.error (this, "Could not add the repository", problem);
@@ -462,7 +461,6 @@ public class NodeWindow : Gtk.Window {
             });
             repositories_menu.append (item);
         }
-        repositories_menu.show_all ();
     }
 
     private void toggle_repository () {
@@ -491,9 +489,9 @@ public class NodeWindow : Gtk.Window {
         journal_view.editable = false;
         journal_view.monospace = true;
         journal_view.wrap_mode = Gtk.WrapMode.NONE;
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
-        scroll.add (journal_view);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
+        scroll.child = journal_view;
         var lines = Forms.spin (50, 10000, 50, 500);
         var reload = button ("Reload", () => load_journal ((int) lines.value));
         return page (scroll, { new Gtk.Label ("Last"), lines, new Gtk.Label ("lines"), reload });
@@ -562,10 +560,10 @@ public class NodeWindow : Gtk.Window {
         grid.add_heading ("Hosts file");
         hosts_view = new Gtk.TextView ();
         hosts_view.monospace = true;
-        var hosts_scroll = new Gtk.ScrolledWindow (null, null);
-        hosts_scroll.shadow_type = Gtk.ShadowType.IN;
+        var hosts_scroll = new Gtk.ScrolledWindow ();
+        hosts_scroll.has_frame = true;
         hosts_scroll.height_request = 140;
-        hosts_scroll.add (hosts_view);
+        hosts_scroll.child = hosts_view;
         grid.add_wide (hosts_scroll);
         var save_hosts = button ("Save /etc/hosts", () => {
             var text = hosts_view.buffer.text;
@@ -583,9 +581,9 @@ public class NodeWindow : Gtk.Window {
         certificates.height_request = 120;
         grid.add_wide (certificates);
 
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
-        scroll.add (grid);
+        scroll.child = grid;
         return scroll;
     }
 
@@ -708,7 +706,7 @@ public class InterfaceDialog : Gtk.Dialog {
         set_default_size (460, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var ok = add_button (existing == null ? "Create" : "Save", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         name_entry = entry (grid, "Name", "iface", kind == "bond" ? "bond0" : (kind == "vlan" ? "vmbr0.10" : "vmbr1"));
         name_entry.sensitive = existing == null;
@@ -742,9 +740,9 @@ public class InterfaceDialog : Gtk.Dialog {
         comment_entry = entry (grid, "Comment", "comments", "");
         comment_entry.text = comment_entry.text.strip ();
         grid.add_note ("Changes are staged. Apply them from the Network page.");
-        get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
     }
 
     private Gtk.Entry entry (FormGrid grid, string label, string key, string placeholder) {

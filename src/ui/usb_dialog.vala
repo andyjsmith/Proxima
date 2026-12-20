@@ -84,28 +84,28 @@ public class UsbDeviceDialog : Gtk.Dialog {
         set_default_size (460, -1);
 
         var content = get_content_area ();
-        content.border_width = 12;
+        Ui.border (content, 12);
         content.spacing = 8;
         // The one thing that cannot be fixed from inside this dialog, so it
         // goes above everything and carries the way to fix it.
         if (!Usb.usbdk_installed ()) {
-            content.pack_start (usbdk_banner (), false, false, 0);
+            Ui.pack (content, usbdk_banner ());
         }
         note = new Gtk.Label (null);
         note.xalign = 0;
         note.wrap = true;
-        note.get_style_context ().add_class ("dim");
-        content.pack_start (note, false, false, 0);
+        note.add_css_class ("dim");
+        Ui.pack (content, note);
 
         listbox = new Gtk.ListBox ();
         listbox.selection_mode = Gtk.SelectionMode.NONE;
         var frame = new Gtk.Frame (null);
-        frame.add (listbox);
-        content.pack_start (frame, true, true, 0);
+        frame.child = listbox;
+        Ui.pack (content, frame, true);
 
         response.connect (() => destroy ());
         changed_handler = console.usb_changed.connect (() => refresh ());
-        destroy.connect (() => {
+        Ui.on_closed (this, () => {
             if (changed_handler != 0) {
                 SignalHandler.disconnect (console, changed_handler);
                 changed_handler = 0;
@@ -113,41 +113,42 @@ public class UsbDeviceDialog : Gtk.Dialog {
         });
         Theme.decorate (this);
         refresh ();
-        show_all ();
+        present ();
     }
 
     /* Devices still list without UsbDk and the list looks healthy, so the
      * requirement has to be stated somewhere other than the failure. */
     private static Gtk.Widget usbdk_banner () {
         var frame = new Gtk.Frame (null);
-        frame.get_style_context ().add_class ("usb-driver-notice");
+        frame.add_css_class ("usb-driver-notice");
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 10);
-        box.border_width = 8;
-        var icon = new Gtk.Image.from_icon_name ("dialog-warning-symbolic", Gtk.IconSize.LARGE_TOOLBAR);
+        Ui.border (box, 8);
+        var icon = new Gtk.Image.from_icon_name ("dialog-warning-symbolic");
+        icon.pixel_size = 24;
         icon.valign = Gtk.Align.START;
-        box.pack_start (icon, false, false, 0);
+        Ui.pack (box, icon);
         var text = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
         var heading = new Gtk.Label (null);
         heading.xalign = 0;
         heading.set_markup ("<b>The UsbDk driver is not installed</b>");
-        text.pack_start (heading, false, false, 0);
+        Ui.pack (text, heading);
         var detail = new Gtk.Label ("Windows will not hand a USB device to the VM without it. Devices are listed "
                                     + "below either way, but connecting one will fail. Proxima's installer can put "
                                     + "it on for you, or:");
         detail.xalign = 0;
         detail.wrap = true;
-        text.pack_start (detail, false, false, 0);
+        Ui.pack (text, detail);
         var link = new Gtk.LinkButton.with_label (Usb.USBDK_RELEASES, "Download UsbDk");
         link.halign = Gtk.Align.START;
-        text.pack_start (link, false, false, 0);
-        box.pack_start (text, true, true, 0);
-        frame.add (box);
+        Ui.pack (text, link);
+        Ui.pack (box, text, true);
+        frame.child = box;
         return frame;
     }
 
     public void refresh () {
         updating = true;
-        foreach (var child in listbox.get_children ()) {
+        foreach (var child in Ui.children (listbox)) {
             listbox.remove (child);
         }
         var devices = usb.devices ();
@@ -175,9 +176,8 @@ public class UsbDeviceDialog : Gtk.Dialog {
             note.label = summary;
         }
         foreach (var device in devices) {
-            listbox.add (row (device, channels));
+            listbox.append (row (device, channels));
         }
-        listbox.show_all ();
         updating = false;
     }
 
@@ -185,12 +185,12 @@ public class UsbDeviceDialog : Gtk.Dialog {
         var item = new Gtk.ListBoxRow ();
         item.activatable = false;
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 10);
-        box.border_width = 8;
+        Ui.border (box, 8);
         var label = new Gtk.Label (device.label);
         label.xalign = 0;
         label.wrap = true;
         label.hexpand = true;
-        box.pack_start (label, true, true, 0);
+        Ui.pack (box, label, true);
 
         var toggle = new Gtk.Switch ();
         toggle.valign = Gtk.Align.CENTER;
@@ -203,8 +203,8 @@ public class UsbDeviceDialog : Gtk.Dialog {
         }
         var key = device.key;
         toggle.notify["active"].connect (() => on_switched (toggle, key));
-        box.pack_start (toggle, false, false, 0);
-        item.add (box);
+        Ui.pack (box, toggle);
+        item.child = box;
         return item;
     }
 
@@ -242,36 +242,37 @@ public class UsbPlugPrompt : Gtk.Dialog {
         Object (title: "New USB Device", transient_for: parent);
         add_button ("Keep on This Computer", KEEP);
         var connect_button = add_button ("Connect to %s".printf (guest_label), CONNECT);
-        connect_button.get_style_context ().add_class ("suggested-action");
+        connect_button.add_css_class ("suggested-action");
         set_default_response (CONNECT);
 
         var content = get_content_area ();
-        content.border_width = 12;
+        Ui.border (content, 12);
         content.spacing = 8;
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
-        var icon = new Gtk.Image.from_icon_name ("drive-removable-media-symbolic", Gtk.IconSize.DIALOG);
+        var icon = new Gtk.Image.from_icon_name ("drive-removable-media-symbolic");
+        icon.pixel_size = 48;
         icon.valign = Gtk.Align.START;
-        box.pack_start (icon, false, false, 0);
+        Ui.pack (box, icon);
         var text = new Gtk.Box (Gtk.Orientation.VERTICAL, 4);
         var heading = new Gtk.Label (null);
         heading.xalign = 0;
         heading.set_markup ("<b>A USB device was plugged in</b>");
-        text.pack_start (heading, false, false, 0);
+        Ui.pack (text, heading);
         var detail = new Gtk.Label (device_label);
         detail.xalign = 0;
         detail.wrap = true;
-        text.pack_start (detail, false, false, 0);
+        Ui.pack (text, detail);
         var explain = new Gtk.Label ("Connecting it hands the device to %s and takes it away from this computer "
                                      .printf (guest_label) + "until the console is closed.");
         explain.xalign = 0;
         explain.wrap = true;
-        explain.get_style_context ().add_class ("dim");
-        text.pack_start (explain, false, false, 0);
+        explain.add_css_class ("dim");
+        Ui.pack (text, explain);
         remember = new Gtk.CheckButton.with_label ("Stop asking about USB devices");
         remember.tooltip_text = "Turn the question back on in Preferences -> Console";
-        text.pack_start (remember, false, false, 4);
-        box.pack_start (text, true, true, 0);
-        content.pack_start (box, true, true, 0);
+        Ui.pack (text, remember, false, true, 4);
+        Ui.pack (box, text, true);
+        Ui.pack (content, box, true);
 
         response.connect ((id) => {
             var connect = id == CONNECT;
@@ -280,7 +281,7 @@ public class UsbPlugPrompt : Gtk.Dialog {
             answered (connect, stop_asking);
         });
         Theme.decorate (this);
-        show_all ();
+        present ();
     }
 }
 

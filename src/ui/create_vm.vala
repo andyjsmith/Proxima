@@ -97,7 +97,7 @@ public class NicForm : Object {
 
 /* The parameters a wizard will send, as the web UI's Confirm page lists
  * them. */
-public class ParameterList : Gtk.ScrolledWindow {
+public class ParameterList : Ui.ScrolledPage {
     private Gtk.ListStore store;
 
     public ParameterList () {
@@ -110,10 +110,10 @@ public class ParameterList : Gtk.ScrolledWindow {
         column.expand = true;
         view.append_column (column);
         view.tooltip_column = 1;
-        shadow_type = Gtk.ShadowType.IN;
+        scroller.has_frame = true;
         vexpand = true;
         height_request = 260;
-        add (view);
+        child = view;
     }
 
     public void show_form (FormData form, string[] hidden = {}) {
@@ -137,9 +137,9 @@ public class CreateVmDialog : Wizard {
     private Gtk.Entry tags_entry;
     private Gtk.CheckButton onboot_check;
 
-    private Gtk.RadioButton media_iso;
-    private Gtk.RadioButton media_cdrom;
-    private Gtk.RadioButton media_none;
+    private Gtk.CheckButton media_iso;
+    private Gtk.CheckButton media_cdrom;
+    private Gtk.CheckButton media_none;
     private StoragePicker iso_storage;
     private VolumePicker iso_picker;
     private Gtk.ComboBoxText os_family;
@@ -248,7 +248,7 @@ public class CreateVmDialog : Wizard {
 
     private Gtk.Widget os_page () {
         var grid = new FormGrid ();
-        media_iso = new Gtk.RadioButton.with_label (null, "Use CD/DVD disc image file (iso)");
+        media_iso = new Gtk.CheckButton.with_label ("Use CD/DVD disc image file (iso)");
         media_iso.toggled.connect (sync);
         grid.add_wide (media_iso);
         iso_storage = new StoragePicker (api, "iso");
@@ -257,9 +257,9 @@ public class CreateVmDialog : Wizard {
         iso_picker = new VolumePicker (api, "iso");
         iso_picker.changed.connect (refresh);
         grid.add_row ("ISO image", iso_picker, "Type to search the list");
-        media_cdrom = new Gtk.RadioButton.with_label_from_widget (media_iso, "Use physical CD/DVD drive");
+        media_cdrom = Ui.radio (media_iso, "Use physical CD/DVD drive");
         grid.add_wide (media_cdrom);
-        media_none = new Gtk.RadioButton.with_label_from_widget (media_iso, "Do not use any media");
+        media_none = Ui.radio (media_iso, "Do not use any media");
         grid.add_wide (media_none);
 
         grid.add_heading ("Guest OS");
@@ -344,21 +344,21 @@ public class CreateVmDialog : Wizard {
         disk_view.headers_visible = false;
         disk_view.append_column (new Gtk.TreeViewColumn.with_attributes ("", new Gtk.CellRendererText (), "text", 0));
         disk_view.get_selection ().changed.connect (() => bind_disk ());
-        var list_scroll = new Gtk.ScrolledWindow (null, null);
-        list_scroll.shadow_type = Gtk.ShadowType.IN;
-        list_scroll.add (disk_view);
+        var list_scroll = new Gtk.ScrolledWindow ();
+        list_scroll.has_frame = true;
+        list_scroll.child = disk_view;
         var add = new Gtk.Button.with_label ("Add");
         add.clicked.connect (() => add_disk ());
-        var remove = new Gtk.Button.from_icon_name ("user-trash-symbolic", Gtk.IconSize.BUTTON);
+        var remove = new Gtk.Button.from_icon_name ("user-trash-symbolic");
         remove.tooltip_text = "Remove this disk";
         remove.clicked.connect (remove_disk);
         var list_buttons = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        list_buttons.pack_start (add, true, true, 0);
-        list_buttons.pack_start (remove, false, false, 0);
+        Ui.pack (list_buttons, add, true);
+        Ui.pack (list_buttons, remove);
         var left = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
         left.width_request = 150;
-        left.pack_start (list_scroll, true, true, 0);
-        left.pack_start (list_buttons, false, false, 0);
+        Ui.pack (left, list_scroll, true);
+        Ui.pack (left, list_buttons);
 
         var grid = new FormGrid ();
         bus_combo = Forms.choices ({
@@ -368,8 +368,8 @@ public class CreateVmDialog : Wizard {
         index_spin = Forms.spin (0, 30, 1, 0);
         index_spin.value_changed.connect (store_disk);
         var bus_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        bus_row.pack_start (bus_combo, true, true, 0);
-        bus_row.pack_start (index_spin, false, false, 0);
+        Ui.pack (bus_row, bus_combo, true);
+        Ui.pack (bus_row, index_spin);
         grid.add_row ("Bus/Device", bus_row, "SCSI on VirtIO SCSI single is fastest. Windows needs the VirtIO "
                                              + "drivers to install onto SCSI or VirtIO Block.");
         disk_storage = new StoragePicker (api, "images");
@@ -405,11 +405,11 @@ public class CreateVmDialog : Wizard {
         skip_replication = check (grid, "Skip replication", "Leave this disk out of storage replication");
 
         disk_editor = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-        disk_editor.pack_start (grid, true, true, 0);
+        Ui.pack (disk_editor, grid, true);
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
-        box.border_width = 12;
-        box.pack_start (left, false, false, 0);
-        box.pack_start (disk_editor, true, true, 0);
+        Ui.border (box, 12);
+        Ui.pack (box, left);
+        Ui.pack (box, disk_editor, true);
         return box;
     }
 
@@ -476,11 +476,11 @@ public class CreateVmDialog : Wizard {
 
     private Gtk.Widget confirm_page () {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
-        box.border_width = 12;
+        Ui.border (box, 12);
         parameters = new ParameterList ();
-        box.pack_start (parameters, true, true, 0);
+        Ui.pack (box, parameters, true);
         start_check = new Gtk.CheckButton.with_label ("Start after created");
-        box.pack_start (start_check, false, false, 0);
+        Ui.pack (box, start_check);
         return box;
     }
 

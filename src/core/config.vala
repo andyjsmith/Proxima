@@ -344,6 +344,10 @@ public void apply_environment (Config config) {
                                   demoted_decoder_ranks (Environment.get_variable ("GST_PLUGIN_FEATURE_RANK")), true);
         info ("hardware decoders demoted; software decoding only");
     }
+#if WINDOWS
+    // GTK 4 draws its own titlebars on Windows unless told not to.
+    Environment.set_variable ("GTK_CSD", "0", false);
+#endif
     var backend = config.get_string ("font_backend");
     if (!config.get_bool ("use_system_theme")) {
         if (backend == "fontconfig" || backend == "win32") {

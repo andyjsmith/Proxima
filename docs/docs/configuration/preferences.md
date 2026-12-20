@@ -24,7 +24,7 @@ Change global Proxima preferences under **File > Preferences**. Per guest settin
 | -------------- | ------------------------------------------------- |
 | Font backend   | FreeType or the platform's own. Restart required. |
 | Interface font | The theme's font, or one you pick.                |
-| Antialiasing   | Grayscale, subpixel, none, or the default.        |
+| Antialiasing   | Grayscale, none, or the default.                  |
 | Hinting        | Slight, full, medium or none.                     |
 | Hint metrics   | Snap glyph advances to whole pixels.              |
 

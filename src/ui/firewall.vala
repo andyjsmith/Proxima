@@ -44,12 +44,12 @@ public class FirewallDialog : Gtk.Dialog {
         status = new Gtk.Label (null);
         status.xalign = 0;
         status.wrap = true;
-        status.margin = 6;
+        Ui.border (status, 6);
         var box = get_content_area ();
-        box.pack_start (notebook, true, true, 0);
-        box.pack_start (status, false, false, 0);
+        Ui.pack (box, notebook, true);
+        Ui.pack (box, status);
         Theme.decorate (this);
-        show_all ();
+        present ();
         load ();
         Background.run ("fw-groups", () => { groups = api.firewall_groups (); }, (problem) => {});
     }
@@ -77,7 +77,7 @@ public class FirewallDialog : Gtk.Dialog {
         var add = new Gtk.Button.with_label ("Add...");
         add.clicked.connect (() => {
             var dialog = new FirewallRuleDialog (this, null, groups);
-            if (dialog.run () == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
                 var rule = dialog.form ();
                 Background.run ("fw-add", () => { api.add_firewall_rule (guest.node, guest.vmid, rule, guest.kind); },
                                 after ("Add rule"));
@@ -86,13 +86,13 @@ public class FirewallDialog : Gtk.Dialog {
         });
         var edit = new Gtk.Button.with_label ("Edit...");
         edit.clicked.connect (edit_rule);
-        var up = new Gtk.Button.from_icon_name ("go-up-symbolic", Gtk.IconSize.BUTTON);
+        var up = new Gtk.Button.from_icon_name ("go-up-symbolic");
         up.tooltip_text = "Move up: rules are checked from the top";
         up.clicked.connect (() => move_rule (-1));
-        var down = new Gtk.Button.from_icon_name ("go-down-symbolic", Gtk.IconSize.BUTTON);
+        var down = new Gtk.Button.from_icon_name ("go-down-symbolic");
         down.clicked.connect (() => move_rule (1));
         var remove = new Gtk.Button.with_label ("Remove");
-        remove.get_style_context ().add_class ("destructive-action");
+        remove.add_css_class ("destructive-action");
         remove.clicked.connect (() => {
             int64 pos;
             JsonValue? rule;
@@ -107,17 +107,17 @@ public class FirewallDialog : Gtk.Dialog {
         });
         var actions = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         foreach (var button in new Gtk.Widget[] { add, edit, up, down }) {
-            actions.pack_start (button, false, false, 0);
+            Ui.pack (actions, button);
         }
-        actions.pack_end (remove, false, false, 0);
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.shadow_type = Gtk.ShadowType.IN;
-        scroll.add (view);
+        Ui.pack_end (actions, remove);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.has_frame = true;
+        scroll.child = view;
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
-        box.border_width = 8;
+        Ui.border (box, 8);
         busy = new Busy (scroll);
-        box.pack_start (busy, true, true, 0);
-        box.pack_start (actions, false, false, 0);
+        Ui.pack (box, busy, true);
+        Ui.pack (box, actions);
         return box;
     }
 
@@ -148,12 +148,12 @@ public class FirewallDialog : Gtk.Dialog {
         grid.add_row ("Outgoing", log_out);
         var save = new Gtk.Button.with_label ("Apply Options");
         save.halign = Gtk.Align.START;
-        save.get_style_context ().add_class ("suggested-action");
+        save.add_css_class ("suggested-action");
         save.clicked.connect (save_options);
         grid.add_wide (save);
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
-        scroll.add (grid);
+        scroll.child = grid;
         return scroll;
     }
 
@@ -260,7 +260,7 @@ public class FirewallDialog : Gtk.Dialog {
             return;
         }
         var dialog = new FirewallRuleDialog (this, rule, groups);
-        if (dialog.run () == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
             var data = dialog.form ();
             Background.run ("fw-edit", () => { api.update_firewall_rule (guest.node, guest.vmid, pos, data, guest.kind); },
                             after ("Edit rule"));
@@ -336,7 +336,7 @@ public class FirewallRuleDialog : Gtk.Dialog {
         set_default_size (520, -1);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var ok = add_button (existing == null ? "Add" : "Save", Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("suggested-action");
+        ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         type_combo = Forms.choices ({ { "in", "In" }, { "out", "Out" }, { "group", "Security group" } },
                                     value_of ("type", "in"));
@@ -373,9 +373,9 @@ public class FirewallRuleDialog : Gtk.Dialog {
         enable_check = new Gtk.CheckButton.with_label ("Enabled");
         enable_check.active = existing == null || (existing.get ("enable") != null && existing.get ("enable").truthy ());
         grid.add_wide (enable_check);
-        get_content_area ().pack_start (grid, true, true, 0);
+        Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);
-        show_all ();
+        present ();
         sync ();
     }
 

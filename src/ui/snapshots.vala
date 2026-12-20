@@ -10,10 +10,10 @@ namespace Dialogs {
         dialog.format_secondary_text ("%s", message);
         dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var ok = dialog.add_button (title, Gtk.ResponseType.OK);
-        ok.get_style_context ().add_class ("destructive-action");
+        ok.add_css_class ("destructive-action");
         dialog.set_default_response (Gtk.ResponseType.CANCEL);
         Theme.decorate (dialog);
-        var response = dialog.run ();
+        var response = Ui.run (dialog);
         dialog.destroy ();
         return response == Gtk.ResponseType.OK;
     }
@@ -23,14 +23,14 @@ namespace Dialogs {
                                             Gtk.ButtonsType.CLOSE, "%s", title);
         dialog.format_secondary_text ("%s", message);
         Theme.decorate (dialog);
-        dialog.run ();
+        Ui.run (dialog);
         dialog.destroy ();
     }
 
     public Gtk.Label key_label (string text) {
         var label = new Gtk.Label (text);
         label.xalign = 1;
-        label.get_style_context ().add_class ("dim");
+        label.add_css_class ("dim");
         return label;
     }
 
@@ -53,17 +53,17 @@ public class TakeSnapshotDialog : Gtk.Dialog {
         Object (title: "Take Snapshot", transient_for: parent, modal: true, use_header_bar: 0);
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         var take = add_button ("Take Snapshot", Gtk.ResponseType.OK);
-        take.get_style_context ().add_class ("suggested-action");
+        take.add_css_class ("suggested-action");
         set_default_response (Gtk.ResponseType.OK);
         set_default_size (420, -1);
 
         var content = get_content_area ();
         content.spacing = 6;
-        content.border_width = 12;
+        Ui.border (content, 12);
         var grid = new Gtk.Grid ();
         grid.row_spacing = 6;
         grid.column_spacing = 10;
-        content.pack_start (grid, false, false, 0);
+        Ui.pack (content, grid);
 
         grid.attach (Dialogs.key_label ("Name"), 0, 0, 1, 1);
         name_entry = new Gtk.Entry ();
@@ -84,10 +84,10 @@ public class TakeSnapshotDialog : Gtk.Dialog {
                                + "Slower, and needs free space equal to the guest's RAM.";
         // Only meaningful for a running QEMU guest.
         vmstate.sensitive = guest.running && !guest.is_container;
-        content.pack_start (vmstate, false, false, 0);
+        Ui.pack (content, vmstate);
 
         Theme.decorate (this);
-        show_all ();
+        present ();
         name_entry.grab_focus ();
         name_entry.select_region (0, -1);
     }
@@ -190,7 +190,7 @@ public class SnapshotManager : Gtk.Dialog {
 
         var content = get_content_area ();
         content.spacing = 6;
-        content.border_width = 10;
+        Ui.border (content, 10);
 
         // REAL marks rows that are snapshots, as opposed to the synthetic
         // "NOW" leaf showing where the live state hangs off the history.
@@ -207,32 +207,32 @@ public class SnapshotManager : Gtk.Dialog {
         }
         view.get_selection ().changed.connect (update_buttons);
 
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
-        scroll.add (view);
-        content.pack_start (scroll, true, true, 0);
+        scroll.child = view;
+        Ui.pack (content, scroll, true);
 
         var buttons = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         take_button = new Gtk.Button.with_label ("Take");
         take_button.clicked.connect (take);
-        buttons.pack_start (take_button, false, false, 0);
+        Ui.pack (buttons, take_button);
         rollback_button = new Gtk.Button.with_label ("Roll Back");
         rollback_button.clicked.connect (rollback);
-        buttons.pack_start (rollback_button, false, false, 0);
+        Ui.pack (buttons, rollback_button);
         delete_button = new Gtk.Button.with_label ("Delete");
-        delete_button.get_style_context ().add_class ("destructive-action");
+        delete_button.add_css_class ("destructive-action");
         delete_button.clicked.connect (delete_selected);
-        buttons.pack_start (delete_button, false, false, 0);
-        content.pack_start (buttons, false, false, 0);
+        Ui.pack (buttons, delete_button);
+        Ui.pack (content, buttons);
 
         message = new Gtk.Label (null);
         message.xalign = 0;
         message.wrap = true;
-        message.get_style_context ().add_class ("dim");
-        content.pack_start (message, false, false, 0);
+        message.add_css_class ("dim");
+        Ui.pack (content, message);
 
         Theme.decorate (this);
-        show_all ();
+        present ();
         reload ();
     }
 
@@ -318,7 +318,7 @@ public class SnapshotManager : Gtk.Dialog {
 
     private void take () {
         var dialog = new TakeSnapshotDialog (this, guest);
-        var response = dialog.run ();
+        var response = Ui.run (dialog);
         var name = dialog.snapshot_name;
         var text = dialog.snapshot_description;
         var ram = dialog.include_ram;

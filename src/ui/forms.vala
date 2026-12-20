@@ -39,7 +39,7 @@ public class FormGrid : Gtk.Grid {
     public FormGrid () {
         row_spacing = 6;
         column_spacing = 12;
-        border_width = 12;
+        Ui.border (this, 12);
     }
 
     public Gtk.Widget add_row (string label, Gtk.Widget widget, string? tooltip = null) {
@@ -87,7 +87,7 @@ public class FormGrid : Gtk.Grid {
         label.xalign = 0;
         label.wrap = true;
         label.max_width_chars = 60;
-        label.get_style_context ().add_class ("dim-label");
+        label.add_css_class ("dim-label");
         attach (label, 0, row++, 2, 1);
         return label;
     }
@@ -177,57 +177,59 @@ namespace Forms {
     }
 }
 
-/* Whether a widget is still worth updating when an answer comes back:
- * not destroyed, and still inside a window. */
+/* Whether a widget is still worth updating when an answer comes back: still
+ * inside a window, and one that has not been closed. */
 namespace Alive {
-    public void track (Gtk.Widget widget) {
-        widget.destroy.connect (() => widget.set_data<bool> ("proxima-gone", true));
-    }
-
     public bool check (Gtk.Widget widget) {
-        return !widget.get_data<bool> ("proxima-gone") && widget.get_toplevel () is Gtk.Window;
+        var window = Ui.window_of (widget);
+        return window != null && Ui.window_open (window);
     }
 }
 
 /* A list (or anything) with a spinner over it while it loads. Calls nest:
  * the spinner goes once every start has its stop. */
-public class Busy : Gtk.Overlay {
+public class Busy : Gtk.Box {
+    private Gtk.Overlay layers = new Gtk.Overlay ();
     private Gtk.Box indicator;
     private Gtk.Spinner spinner;
     private int count = 0;
 
+    public Gtk.Widget? child {
+        get { return layers.child; }
+        set { layers.child = value; }
+    }
+
     public Busy (Gtk.Widget? child = null, string text = "Loading...") {
+        layers.hexpand = true;
+        layers.vexpand = true;
+        append (layers);
         if (child != null) {
-            add (child);
+            this.child = child;
         }
         spinner = new Gtk.Spinner ();
         var label = new Gtk.Label (text);
-        label.get_style_context ().add_class ("dim-label");
+        label.add_css_class ("dim-label");
         indicator = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         indicator.halign = Gtk.Align.CENTER;
         indicator.valign = Gtk.Align.CENTER;
-        indicator.pack_start (spinner, false, false, 0);
-        indicator.pack_start (label, false, false, 0);
-        indicator.no_show_all = true;
-        add_overlay (indicator);
-        set_overlay_pass_through (indicator, true);
+        Ui.pack (indicator, spinner);
+        Ui.pack (indicator, label);
+        indicator.visible = false;
+        layers.add_overlay (indicator);
+        indicator.can_target = false;
     }
 
     public void start () {
         if (count++ == 0) {
             spinner.start ();
-            spinner.show ();
-            foreach (var child in indicator.get_children ()) {
-                child.show ();
-            }
-            indicator.show ();
+            indicator.visible = true;
         }
     }
 
     public void stop () {
         if (count > 0 && --count == 0) {
             spinner.stop ();
-            indicator.hide ();
+            indicator.visible = false;
         }
     }
 
@@ -242,12 +244,11 @@ public class Busy : Gtk.Overlay {
 }
 
 /* Online nodes of one connection. */
-public class NodePicker : Gtk.ComboBoxText {
+public class NodePicker : Ui.TextCombo {
     private ProxmoxApi api;
 
     public NodePicker (ProxmoxApi api, string initial) {
         this.api = api;
-        Alive.track (this);
         if (initial != "") {
             append (initial, initial);
             active_id = initial;
@@ -289,7 +290,7 @@ public class NodePicker : Gtk.ComboBoxText {
 }
 
 /* Storages on a node that hold one kind of content, with their free space. */
-public class StoragePicker : Gtk.ComboBoxText {
+public class StoragePicker : Ui.TextCombo {
     private ProxmoxApi api;
     private string content;
     private bool allow_none;
@@ -306,7 +307,6 @@ public class StoragePicker : Gtk.ComboBoxText {
         this.content = content;
         this.allow_none = allow_none;
         this.none_label = none_label;
-        Alive.track (this);
         if (allow_none) {
             append ("", none_label);
             active_id = "";
@@ -397,7 +397,7 @@ public class StoragePicker : Gtk.ComboBoxText {
 
 /* The volumes of one content type on one storage (ISOs, templates), with
  * type-to-filter: what is typed narrows the list to names containing it. */
-public class VolumePicker : Gtk.ComboBoxText {
+public class VolumePicker : Ui.TextCombo {
     private ProxmoxApi api;
     private string content;
     private HashTable<string, string> by_name = new HashTable<string, string> (str_hash, str_equal);
@@ -407,7 +407,6 @@ public class VolumePicker : Gtk.ComboBoxText {
         Object (has_entry: true);
         this.api = api;
         this.content = content;
-        Alive.track (this);
         var entry = (Gtk.Entry) get_child ();
         entry.placeholder_text = "Type to search";
         var completion = new Gtk.EntryCompletion ();
@@ -429,8 +428,18 @@ public class VolumePicker : Gtk.ComboBoxText {
             return true;
         });
         entry.completion = completion;
-        entry.changed.connect (() => changed ());
+        // Typing has to reach whoever follows the picker. The combo box writes
+        // the entry itself when a row is chosen, inside its own "changed".
+        entry.changed.connect (() => {
+            if (!relaying) {
+                relaying = true;
+                changed ();
+                relaying = false;
+            }
+        });
     }
+
+    private bool relaying = false;
 
     /* The chosen volume's ID, or "" if what is typed names none. */
     public string volume {
@@ -493,7 +502,6 @@ public class BridgePicker : Gtk.ComboBox {
 
     public BridgePicker (ProxmoxApi api) {
         this.api = api;
-        Alive.track (this);
         store = new Gtk.ListStore (3, typeof (string), typeof (string), typeof (string));
         model = store;
         id_column = 0;
@@ -583,8 +591,8 @@ public abstract class Wizard : Gtk.Dialog {
         this.finish_label = finish_label;
         set_default_size (width, height);
         tab_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
-        tab_box.get_style_context ().add_class ("linked");
-        tab_box.margin = 8;
+        tab_box.add_css_class ("linked");
+        Ui.border (tab_box, 8);
         tab_box.halign = Gtk.Align.START;
         stack = new Gtk.Stack ();
         stack.transition_type = Gtk.StackTransitionType.NONE;
@@ -599,7 +607,7 @@ public abstract class Wizard : Gtk.Dialog {
         back_button = new Gtk.Button.with_label ("Back");
         back_button.clicked.connect (() => go (current - 1));
         next_button = new Gtk.Button.with_label ("Next");
-        next_button.get_style_context ().add_class ("suggested-action");
+        next_button.add_css_class ("suggested-action");
         next_button.clicked.connect (() => {
             if (current == names.length - 1) {
                 response (Gtk.ResponseType.OK);
@@ -608,18 +616,18 @@ public abstract class Wizard : Gtk.Dialog {
             }
         });
         var bottom = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        bottom.margin = 8;
-        bottom.pack_start (message, true, true, 0);
-        bottom.pack_end (next_button, false, false, 0);
-        bottom.pack_end (back_button, false, false, 0);
-        bottom.pack_end (cancel, false, false, 12);
+        Ui.border (bottom, 8);
+        Ui.pack (bottom, message, true);
+        Ui.pack_end (bottom, next_button);
+        Ui.pack_end (bottom, back_button);
+        Ui.pack_end (bottom, cancel, false, true, 12);
 
         var content = get_content_area ();
-        content.pack_start (tab_box, false, false, 0);
-        content.pack_start (new Gtk.Separator (Gtk.Orientation.HORIZONTAL), false, false, 0);
-        content.pack_start (stack, true, true, 0);
-        content.pack_start (new Gtk.Separator (Gtk.Orientation.HORIZONTAL), false, false, 0);
-        content.pack_start (bottom, false, false, 0);
+        Ui.pack (content, tab_box);
+        Ui.pack (content, new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
+        Ui.pack (content, stack, true);
+        Ui.pack (content, new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
+        Ui.pack (content, bottom);
     }
 
     protected void add_page (string name, string title, Gtk.Widget page) {
@@ -631,11 +639,11 @@ public abstract class Wizard : Gtk.Dialog {
                 go (index);
             }
         });
-        tab_box.pack_start (tab, false, false, 0);
+        Ui.pack (tab_box, tab);
         tabs += tab;
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
-        scroll.add (page);
+        scroll.child = page;
         stack.add_named (scroll, name);
     }
 
@@ -705,7 +713,7 @@ public abstract class Wizard : Gtk.Dialog {
     }
 
     protected void start () {
-        show_all ();
+        present ();
         go_to (0);
     }
 }

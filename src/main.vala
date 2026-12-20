@@ -64,7 +64,7 @@ public int main (string[] args) {
         debug ("bundle: %s set", name);
     }
     if ("--diagnose" in args) {
-        Gtk.init (ref args);
+        Gtk.init ();
         return Diagnose.run ();
     }
 
@@ -77,7 +77,7 @@ public int main (string[] args) {
     Environment.set_application_name ("Proxima");
     Environment.set_prgname ("proxima");
     Update.development_build = in_build_tree (args[0]);
-    Gtk.init (ref args);
+    Gtk.init ();
 
     // The window opens straight away with no connection. Saved servers are
     // dialled afterwards, so a slow one delays nothing and fails visibly in
@@ -85,12 +85,12 @@ public int main (string[] args) {
     Theme.apply (config);
     Icons.apply_default_icon ();
     var window = new MainWindow (config);
-    window.show_all ();
+    window.present ();
     Idle.add (() => { window.connect_saved (); return false; });
     Timeout.add_seconds (3, () => { window.check_for_updates (true); return false; });
 
     info ("entering the main loop");
-    Gtk.main ();
+    Ui.run_main ();
     info ("main loop finished");
     return 0;
 }

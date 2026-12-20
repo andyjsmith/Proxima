@@ -24,22 +24,20 @@ public class TaskFeed : Gtk.Box {
         Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
         this.connections = connections;
         this.interval = interval;
-        // show_all() on the window must not reveal this.
-        no_show_all = true;
+        visible = false;
 
         var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        header.get_style_context ().add_class ("pane-header");
+        header.add_css_class ("pane-header");
         title_label = new Gtk.Label ("Tasks");
         title_label.xalign = 0;
-        header.pack_start (title_label, true, true, 0);
+        Ui.pack (header, title_label, true);
         var close_button = new Gtk.Button ();
-        close_button.relief = Gtk.ReliefStyle.NONE;
-        close_button.add (new Gtk.Image.from_icon_name ("window-close-symbolic", Gtk.IconSize.MENU));
+        close_button.has_frame = false;
+        close_button.child = new Gtk.Image.from_icon_name ("window-close-symbolic");
         close_button.tooltip_text = "Close";
         close_button.clicked.connect (() => close ());
-        header.pack_start (close_button, false, false, 0);
-        header.show_all ();
-        pack_start (header, false, false, 0);
+        Ui.pack (header, close_button);
+        Ui.pack (this, header);
 
         store = new Gtk.ListStore (8, typeof (string), typeof (string), typeof (string), typeof (string),
                                    typeof (string), typeof (string), typeof (string), typeof (string));
@@ -57,12 +55,11 @@ public class TaskFeed : Gtk.Box {
         add_column ("Status", Col.STATUS, false);
         view.row_activated.connect (on_row_activated);
 
-        var scroll = new Gtk.ScrolledWindow (null, null);
+        var scroll = new Gtk.ScrolledWindow ();
         scroll.set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
         scroll.set_size_request (-1, 170);
-        scroll.add (view);
-        scroll.show_all ();
-        pack_start (scroll, true, true, 0);
+        scroll.child = view;
+        Ui.pack (this, scroll, true);
     }
 
     private Gtk.TreeViewColumn add_column (string title, int index, bool ellipsize) {
@@ -222,7 +219,7 @@ public class TaskFeed : Gtk.Box {
 
     // -- task log --------------------------------------------------------
 
-    private void on_row_activated (Gtk.TreePath path, Gtk.TreeViewColumn column) {
+    private void on_row_activated (Gtk.TreePath path, Gtk.TreeViewColumn? column) {
         Gtk.TreeIter iter;
         if (!store.get_iter (out iter, path)) {
             return;
@@ -247,7 +244,7 @@ public class TaskFeed : Gtk.Box {
     private void show_log (string node, string upid, string title, string server) {
         var window = new Gtk.Dialog ();
         window.title = "Task log - %s".printf (title);
-        window.transient_for = get_toplevel () as Gtk.Window;
+        window.transient_for = Ui.window_of (this);
         window.modal = true;
         // Saving is offered once the log has actually arrived, the way
         // Proxmox VE 9.2's own task viewer offers a Download button.
@@ -262,11 +259,11 @@ public class TaskFeed : Gtk.Box {
         text.editable = false;
         text.monospace = true;
         text.wrap_mode = Gtk.WrapMode.WORD_CHAR;
-        var scroll = new Gtk.ScrolledWindow (null, null);
-        scroll.add (text);
-        window.get_content_area ().pack_start (scroll, true, true, 0);
+        var scroll = new Gtk.ScrolledWindow ();
+        scroll.child = text;
+        Ui.pack (window.get_content_area (), scroll, true);
         Theme.decorate (window);
-        window.show_all ();
+        window.present ();
 
         var api = api_for_server (server);
         new Thread<bool> ("task-log", () => {
@@ -292,7 +289,7 @@ public class TaskFeed : Gtk.Box {
             });
             return true;
         });
-        while (window.run () == RESPONSE_SAVE) {
+        while (Ui.run (window) == RESPONSE_SAVE) {
             save_task_log (window, upid, buffer.text);
         }
         window.destroy ();
@@ -325,13 +322,11 @@ public class TaskFeed : Gtk.Box {
     }
 
     private static void save_task_log (Gtk.Window parent, string upid, string text) {
-        var chooser = new Gtk.FileChooserDialog ("Save task log", parent, Gtk.FileChooserAction.SAVE,
-                                                 "Cancel", Gtk.ResponseType.CANCEL,
-                                                 "Save", Gtk.ResponseType.ACCEPT);
-        chooser.do_overwrite_confirmation = true;
+        var chooser = new Gtk.FileChooserNative ("Save task log", parent, Gtk.FileChooserAction.SAVE,
+                                                 "Save", "Cancel");
         chooser.set_current_name (task_log_filename (upid));
-        if (chooser.run () == Gtk.ResponseType.ACCEPT) {
-            var path = chooser.get_filename ();
+        if (Ui.run_native (chooser) == Gtk.ResponseType.ACCEPT) {
+            var path = Ui.chosen_path (chooser);
             try {
                 FileUtils.set_contents (path, text.chomp () + "\n");
             } catch (FileError e) {

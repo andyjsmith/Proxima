@@ -28,17 +28,17 @@ public class CloneDialog : Gtk.Dialog {
         this.guest = guest;
         add_button ("Cancel", Gtk.ResponseType.CANCEL);
         ok_button = add_button ("Clone", Gtk.ResponseType.OK);
-        ok_button.get_style_context ().add_class ("suggested-action");
+        ok_button.add_css_class ("suggested-action");
         set_default_response (Gtk.ResponseType.OK);
         set_default_size (440, -1);
 
         var content = get_content_area ();
         content.spacing = 6;
-        content.border_width = 12;
+        Ui.border (content, 12);
         var grid = new Gtk.Grid ();
         grid.row_spacing = 6;
         grid.column_spacing = 10;
-        content.pack_start (grid, false, false, 0);
+        Ui.pack (content, grid);
 
         grid.attach (Dialogs.key_label ("Name"), 0, 0, 1, 1);
         name_entry = new Gtk.Entry ();
@@ -89,24 +89,20 @@ public class CloneDialog : Gtk.Dialog {
         message = new Gtk.Label (null);
         message.xalign = 0;
         message.wrap = true;
-        message.get_style_context ().add_class ("dim");
-        content.pack_start (message, false, false, 0);
+        message.add_css_class ("dim");
+        Ui.pack (content, message);
 
         Theme.decorate (this);
-        show_all ();
+        present ();
         sync_mode ();
         validate ();
         name_entry.grab_focus ();
         name_entry.select_region (0, -1);
 
+        Ui.on_closed (this, () => { closed = true; });
         load_nextid ();
         load_nodes ();
         load_storages ();
-    }
-
-    public override void destroy () {
-        closed = true;
-        base.destroy ();
     }
 
     // -- background loads ------------------------------------------------

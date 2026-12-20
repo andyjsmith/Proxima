@@ -1,0 +1,209 @@
+/* The clipboard shared between this computer and a SPICE guest.
+ *
+ * The protocol is an offer and a request: whichever side copied something
+ * announces the kinds it has, and the other side asks for one. What the
+ * guest offers is fetched straight away and put on this computer's
+ * clipboard, so pasting never has to wait for the guest.
+ *
+ * Text travels with the guest's own line endings, which its agent states. */
+
+namespace Proxima {
+
+public class SpiceClipboard : Object {
+    private const uint CLIPBOARD = 0;     // VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD
+    private const uint32 NONE = 0;
+    private const uint32 TEXT = 1;        // VD_AGENT_CLIPBOARD_UTF8_TEXT
+    private const uint32 PNG = 2;         // VD_AGENT_CLIPBOARD_IMAGE_PNG
+    private const uint32 CAP_CRLF = 9;    // VD_AGENT_CAP_GUEST_LINEEND_CRLF
+
+    private Spice.MainChannel channel;
+    private Gdk.Clipboard clipboard;
+    private Gdk.ContentProvider? from_guest = null;
+    private ulong[] handlers = {};
+    private ulong changed_handler;
+    private bool offered;
+
+    private bool _enabled = false;
+    public bool enabled {
+        get { return _enabled; }
+        set {
+            if (value == _enabled) {
+                return;
+            }
+            _enabled = value;
+            if (value) {
+                offer ();
+            } else {
+                withdraw ();
+            }
+        }
+    }
+
+    public SpiceClipboard (Spice.MainChannel channel, Gdk.Clipboard clipboard) {
+        this.channel = channel;
+        this.clipboard = clipboard;
+        changed_handler = clipboard.changed.connect (() => {
+            // What the guest gave us is not news to the guest. Another
+            // guest's console has its own provider, and does offer it.
+            if (from_guest == null || clipboard.content != from_guest) {
+                offer ();
+            }
+        });
+        handlers += channel.notify["agent-connected"].connect (() => {
+            offered = false;
+            offer ();
+        });
+        handlers += channel.main_clipboard_selection_grab.connect (on_guest_offer);
+        handlers += channel.main_clipboard_selection.connect (on_guest_data);
+        handlers += channel.main_clipboard_selection_request.connect (on_guest_request);
+    }
+
+    public void detach () {
+        enabled = false;
+        if (changed_handler != 0) {
+            clipboard.disconnect (changed_handler);
+            changed_handler = 0;
+        }
+        foreach (var handler in handlers) {
+            channel.disconnect (handler);
+        }
+        handlers = {};
+    }
+
+    // -- this computer to the guest --------------------------------------------
+
+    private void offer () {
+        if (!enabled || !channel.agent_connected) {
+            return;
+        }
+        uint32[] kinds = {};
+        var formats = clipboard.formats;
+        if (formats.contain_gtype (typeof (string)) || formats.contain_mime_type ("text/plain;charset=utf-8")
+            || formats.contain_mime_type ("text/plain")) {
+            kinds += TEXT;
+        }
+        if (formats.contain_gtype (typeof (Gdk.Texture)) || formats.contain_mime_type ("image/png")) {
+            kinds += PNG;
+        }
+        if (kinds.length == 0) {
+            withdraw ();
+            return;
+        }
+        channel.clipboard_selection_grab (CLIPBOARD, kinds);
+        offered = true;
+    }
+
+    private void withdraw () {
+        if (offered && channel.agent_connected) {
+            channel.clipboard_selection_release (CLIPBOARD);
+        }
+        offered = false;
+    }
+
+    private bool on_guest_request (uint selection, uint kind) {
+        if (selection != CLIPBOARD || !enabled) {
+            return false;
+        }
+        if (kind == TEXT) {
+            send_text.begin ();
+        } else if (kind == PNG) {
+            send_picture.begin ();
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private async void send_text () {
+        string? text = null;
+        try {
+            text = yield clipboard.read_text_async (null);
+        } catch (Error e) {
+            debug ("clipboard text not read: %s", e.message);
+        }
+        if (text == null || text == "" || !enabled) {
+            channel.clipboard_selection_notify (CLIPBOARD, NONE, {});
+            return;
+        }
+        text = text.replace ("\r\n", "\n");
+        if (channel.agent_test_capability (CAP_CRLF)) {
+            text = text.replace ("\n", "\r\n");
+        }
+        if (too_big (text.length)) {
+            return;
+        }
+        channel.clipboard_selection_notify (CLIPBOARD, TEXT, text.data);
+    }
+
+    private async void send_picture () {
+        Gdk.Texture? picture = null;
+        try {
+            picture = yield clipboard.read_texture_async (null);
+        } catch (Error e) {
+            debug ("clipboard picture not read: %s", e.message);
+        }
+        if (picture == null || !enabled) {
+            channel.clipboard_selection_notify (CLIPBOARD, NONE, {});
+            return;
+        }
+        var bytes = picture.save_to_png_bytes ();
+        if (!too_big ((int64) bytes.get_size ())) {
+            channel.clipboard_selection_notify (CLIPBOARD, PNG, bytes.get_data ());
+        }
+    }
+
+    /* The session's own ceiling, past which the agent would choke. */
+    private bool too_big (int64 size) {
+        var limit = channel.max_clipboard;
+        if (limit < 0 || size <= limit) {
+            return false;
+        }
+        info ("clipboard: %lld bytes is more than the %d this session allows", size, limit);
+        channel.clipboard_selection_notify (CLIPBOARD, NONE, {});
+        return true;
+    }
+
+    // -- the guest to this computer ----------------------------------------------
+
+    private bool on_guest_offer (uint selection, uint32[] kinds) {
+        if (selection != CLIPBOARD || !enabled) {
+            return false;
+        }
+        offered = false;  // the guest has taken it over
+        if (TEXT in kinds) {
+            channel.clipboard_selection_request (CLIPBOARD, TEXT);
+        } else if (PNG in kinds) {
+            channel.clipboard_selection_request (CLIPBOARD, PNG);
+        }
+        return true;
+    }
+
+    private void on_guest_data (uint selection, uint kind, uint8[] data) {
+        if (selection != CLIPBOARD || !enabled || data.length == 0) {
+            return;
+        }
+        Gdk.ContentProvider? provider = null;
+        if (kind == TEXT) {
+            // Not NUL-terminated, and some agents count a NUL of their own.
+            var text = new StringBuilder.sized (data.length + 1);
+            text.append_len ((string) data, data.length);
+            var value = Value (typeof (string));
+            value.set_string (text.str.make_valid ().replace ("\r\n", "\n"));
+            provider = new Gdk.ContentProvider.for_value (value);
+        } else if (kind == PNG) {
+            try {
+                var value = Value (typeof (Gdk.Texture));
+                value.set_object (Gdk.Texture.from_bytes (new Bytes (data)));
+                provider = new Gdk.ContentProvider.for_value (value);
+            } catch (Error e) {
+                debug ("the guest's picture could not be read: %s", e.message);
+            }
+        }
+        if (provider != null) {
+            from_guest = provider;
+            clipboard.set_content (provider);
+        }
+    }
+}
+
+}

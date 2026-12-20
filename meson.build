@@ -1,4 +1,4 @@
-# Proxima: Vala on GTK 3, spice-gtk and GStreamer.
+# Proxima: Vala on GTK 4, spice-client-glib and GStreamer.
 #
 #   meson setup build/debug
 #   meson compile -C build/debug
@@ -24,7 +24,7 @@ is_windows = host_machine.system() == 'windows'
 glib = dependency('glib-2.0', version: '>= 2.72')
 gobject = dependency('gobject-2.0')
 gio = dependency('gio-2.0')
-gtk = dependency('gtk+-3.0', version: '>= 3.24')
+gtk = dependency('gtk4', version: '>= 4.14')
 
 # Vala's generated C is noisy under -Wall, and none of that noise is ours.
 add_project_arguments(
@@ -99,12 +99,12 @@ pangocairo = dependency('pangocairo')
 cairo = dependency('cairo')
 
 ui_deps = [gtk, pangocairo, cairo]
-ui_vala_args = ['--pkg', 'platform']
+ui_vala_args = ['--pkg', 'platform', '--pkg', 'input_platform']
 
-# SPICE, the console every VM with a QXL or VirtIO-GPU display opens on.
-# Optional only so a machine without spice-gtk can still build the rest: VMs
-# then open on VNC.
-spice = dependency('spice-client-gtk-3.0', version: '>= 0.37', required: false)
+# SPICE, the console every VM with a QXL or VirtIO-GPU display opens on: the
+# half of spice-gtk that has no GTK in it. Optional only so a machine without
+# it can still build the rest: VMs then open on VNC.
+spice = dependency('spice-client-glib-2.0', version: '>= 0.37', required: false)
 if not spice.found() and not get_option('spice').disabled()
   # MSYS2's spice-client-glib-2.0.pc lists gobject-introspection-1.0 in
   # Requires.private, a file only the introspection *devel* package installs,
@@ -112,16 +112,14 @@ if not spice.found() and not get_option('spice').disabled()
   # import libraries are all present: find them directly.
   pkgconfig = find_program('pkg-config', required: false)
   if pkgconfig.found()
-    probe = run_command(pkgconfig, '--variable=includedir', 'spice-client-gtk-3.0', check: false)
+    probe = run_command(pkgconfig, '--variable=includedir', 'spice-client-glib-2.0', check: false)
     spice_inc = probe.stdout().strip()
-    spice_gtk_lib = cc.find_library('spice-client-gtk-3.0', required: false)
-    spice_glib_lib = cc.find_library('spice-client-glib-2.0', required: false)
+    spice_lib = cc.find_library('spice-client-glib-2.0', required: false)
     cacard_lib = cc.find_library('cacard', required: false)
-    if probe.returncode() == 0 and spice_gtk_lib.found() and spice_glib_lib.found()
+    if probe.returncode() == 0 and spice_lib.found()
       spice = declare_dependency(
-        dependencies: [spice_gtk_lib, spice_glib_lib, cacard_lib],
+        dependencies: [spice_lib, cacard_lib],
         compile_args: [
-          '-I' + spice_inc / 'spice-client-gtk-3.0',
           '-I' + spice_inc / 'spice-client-glib-2.0',
           '-I' + spice_inc / 'spice-1',
           # Smartcard reader names come from libcacard's own header.
@@ -129,36 +127,21 @@ if not spice.found() and not get_option('spice').disabled()
         ],
       )
       # A declared dependency carries no --pkg for valac.
-      ui_vala_args += ['--pkg', 'spice-client-gtk-3.0']
-      message('spice-client-gtk-3.0 found directly (pkg-config could not resolve it)')
+      ui_vala_args += ['--pkg', 'spice-client-glib-2.0']
+      message('spice-client-glib-2.0 found directly (pkg-config could not resolve it)')
     endif
   endif
   if not spice.found() and get_option('spice').enabled()
-    error('spice-client-gtk-3.0 was required and not found')
-  endif
-endif
-
-# The half of spice-gtk that has no GTK in it, for the GTK 4 display. Found
-# the same two ways, for the same reason.
-spice_glib_dep = dependency('spice-client-glib-2.0', version: '>= 0.37', required: false)
-if not spice_glib_dep.found() and find_program('pkg-config', required: false).found()
-  glib_probe = run_command('pkg-config', '--variable=includedir', 'spice-client-glib-2.0', check: false)
-  glib_lib = cc.find_library('spice-client-glib-2.0', required: false)
-  if glib_probe.returncode() == 0 and glib_lib.found()
-    glib_inc = glib_probe.stdout().strip()
-    spice_glib_dep = declare_dependency(
-      dependencies: [glib_lib],
-      compile_args: ['-I' + glib_inc / 'spice-client-glib-2.0', '-I' + glib_inc / 'spice-1'],
-    )
+    error('spice-client-glib-2.0 was required and not found')
   endif
 endif
 
 if spice.found()
   ui_deps += spice
-  ui_vala_args += ['--define=HAVE_SPICE']
+  ui_vala_args += ['--define=HAVE_SPICE', '--pkg', 'spice-frames']
   # Smartcard reader names come from libcacard, which spice-glib only links
   # privately: an executable calling it has to link it itself. Without it
-  # (a spice-gtk built with no smartcard support) readers go unnamed.
+  # (a spice-glib built with no smartcard support) readers go unnamed.
   cacard = dependency('libcacard', required: false)
   if not cacard.found()
     cacard = cc.find_library('cacard', required: false)
@@ -167,7 +150,7 @@ if spice.found()
     ui_deps += cacard
     ui_vala_args += ['--define=HAVE_CACARD']
   endif
-  # spice-gtk decodes through GStreamer already; linked directly only so
+  # spice-glib decodes through GStreamer already; linked directly only so
   # --diagnose can say which decoders it will find.
   gst = dependency('gstreamer-1.0', required: false)
   if gst.found()
@@ -193,6 +176,9 @@ ui_resources = gnome.compile_resources(
 
 ui_sources = files(
   'src/ui/theme_platform.c',
+  'src/ui/input_platform.c',
+  'src/ui/widgets.vala',
+  'src/ui/guest_view.vala',
   'src/ui/theme.vala',
   'src/ui/icons.vala',
   'src/ui/indicators.vala',
@@ -234,7 +220,12 @@ ui_sources = files(
 )
 
 if spice.found()
-  ui_sources += files('src/ui/spice_usb.vala', 'src/ui/spice_console.vala')
+  ui_sources += files(
+    'src/ui/spice_usb.vala',
+    'src/ui/spice_clipboard.vala',
+    'src/ui/spice_display.vala',
+    'src/ui/spice_console.vala',
+  )
 endif
 
 if is_windows
@@ -265,26 +256,5 @@ executable(
   win_subsystem: get_option('buildtype') == 'release' ? 'windows' : 'console',
   install: true,
 )
-
-# The GTK 4 port, as far as it has got: a window to try the new SPICE
-# display and the text in. It shares the core with the app above.
-gtk4 = dependency('gtk4', version: '>= 4.14', required: get_option('gtk4'))
-if gtk4.found() and spice_glib_dep.found()
-  preview_args = ['--pkg', 'input_platform', '--pkg', 'spice-frames', '--pkg', 'spice-client-glib-2.0']
-  if host_machine.system() == 'darwin'
-    preview_args += ['--define=DARWIN']
-  endif
-  executable(
-    'proxima-gtk4-preview',
-    files(
-      'src/gtk4/input_platform.c',
-      'src/gtk4/guest_view.vala',
-      'src/gtk4/spice_display.vala',
-      'src/gtk4/preview.vala',
-    ),
-    dependencies: [core_dep, gtk4, spice_glib_dep],
-    vala_args: preview_args,
-  )
-endif
 
 subdir('tests')

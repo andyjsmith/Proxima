@@ -113,43 +113,64 @@ public class SerialConsole : ConsoleView {
         terminal.response.connect ((data) => send ((uint8[]) data.to_utf8 ()));
 
         area = new Gtk.DrawingArea ();
-        area.can_focus = true;
+        area.focusable = true;
         area.hexpand = true;
         area.vexpand = true;
-        area.add_events (Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
-                         | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK
-                         | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.KEY_PRESS_MASK
-                         | Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.FOCUS_CHANGE_MASK);
-        area.draw.connect (on_draw);
-        area.size_allocate.connect ((allocation) => apply_size (allocation.width, allocation.height));
-        area.key_press_event.connect (on_key);
-        area.button_press_event.connect (on_button_press);
-        area.button_release_event.connect (on_button_release);
-        area.motion_notify_event.connect (on_motion);
-        area.scroll_event.connect (on_scroll);
-        area.enter_notify_event.connect (() => { area.grab_focus (); return false; });
+        area.set_draw_func ((widget, context, width, height) => {
+            if (!closed) {
+                paint (context, width, height, !is_connected || pending);
+            }
+        });
+        // After the layout, which a scrollbar coming or going would disturb.
+        area.resize.connect ((width, height) => {
+            Idle.add (() => {
+                if (!closed) {
+                    apply_size (area.get_width (), area.get_height ());
+                }
+                return false;
+            });
+        });
+        var keys = new Gtk.EventControllerKey ();
+        keys.key_pressed.connect ((keyval, keycode, state) => on_key (keyval, state));
+        area.add_controller (keys);
+        var click = new Gtk.GestureClick ();
+        click.button = 0;
+        click.pressed.connect ((presses, x, y) => on_button_press (click.get_current_button (), presses, x, y));
+        click.released.connect (() => on_button_release (click.get_current_button ()));
+        area.add_controller (click);
+        var motion = new Gtk.EventControllerMotion ();
+        motion.motion.connect (on_motion);
+        motion.enter.connect (() => {
+            var window = Ui.window_of (this);
+            if (window != null && window.is_active) {
+                area.grab_focus ();
+            }
+        });
+        area.add_controller (motion);
+        var wheel = new Gtk.EventControllerScroll (Gtk.EventControllerScrollFlags.VERTICAL);
+        wheel.scroll.connect ((dx, dy) => on_scroll (dy, wheel.get_current_event_state ()));
+        area.add_controller (wheel);
         // The block cursor is filled while the terminal has the keyboard and
         // hollow while it does not: the only cue that typing goes elsewhere.
-        area.focus_in_event.connect (() => { invalidate (); return false; });
-        area.focus_out_event.connect (() => { invalidate (); return false; });
+        area.notify["has-focus"].connect (() => invalidate ());
         area.realize.connect (measure_font);
         measure_font ();
 
         scrollbar = new Gtk.Scrollbar (Gtk.Orientation.VERTICAL, null);
         adjustment = scrollbar.adjustment;
         adjustment.value_changed.connect (on_scrollbar);
-        scrollbar.no_show_all = true;
+        scrollbar.visible = false;
 
         var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
-        row.pack_start (area, true, true, 0);
-        row.pack_start (scrollbar, false, false, 0);
+        Ui.pack (row, area, true);
+        Ui.pack (row, scrollbar);
 
         var overlay = new Gtk.Overlay ();
-        overlay.add (row);
+        overlay.child = row;
         panel = new ConsoleStatusPanel ();
         panel.reconnect.connect (() => reconnect_requested ());
         overlay.add_overlay (panel);
-        pack_start (overlay, true, true, 0);
+        Ui.pack (this, overlay, true);
         panel.show_message (CONNECTING_TITLE, "Opening the console session.", CONNECTING_ICON, false, null, true);
 
         report ("connecting...");
@@ -237,7 +258,7 @@ public class SerialConsole : ConsoleView {
         measure_font ();
         font_size_changed (size);
         // The window did not change, so the number of cells that fit did.
-        apply_size (area.get_allocated_width (), area.get_allocated_height ());
+        apply_size (area.get_width (), area.get_height ());
         invalidate ();
         return true;
     }
@@ -366,32 +387,23 @@ public class SerialConsole : ConsoleView {
         return true;
     }
 
-    private bool on_scroll (Gdk.EventScroll event) {
-        var direction = scroll_direction (event);
-        if ((event.state & Gdk.ModifierType.CONTROL_MASK) != 0) {
-            if (direction != 0) {
-                set_font_size (font_size + (direction < 0 ? 1 : -1));
+    private double scrolled;
+
+    private bool on_scroll (double dy, Gdk.ModifierType state) {
+        if ((state & Gdk.ModifierType.CONTROL_MASK) != 0) {
+            if (dy != 0) {
+                set_font_size (font_size + (dy < 0 ? 1 : -1));
             }
             return true;
         }
-        if (direction != 0) {
-            return scroll_by (-direction * 3);
+        // Touchpads send fractions of a notch.
+        scrolled += dy * 3;
+        var lines = (int) scrolled;
+        if (lines != 0) {
+            scrolled -= lines;
+            scroll_by (-lines);
         }
-        return false;
-    }
-
-    /* -1 up, 1 down, 0 neither. Horizontal wheels report neither rather than
-     * falling through to "down" and scrolling the history sideways. */
-    private static int scroll_direction (Gdk.EventScroll event) {
-        if (event.direction == Gdk.ScrollDirection.SMOOTH) {
-            double dx, dy;
-            event.get_scroll_deltas (out dx, out dy);
-            return dy < 0 ? -1 : (dy > 0 ? 1 : 0);
-        }
-        if (event.direction == Gdk.ScrollDirection.UP) {
-            return -1;
-        }
-        return event.direction == Gdk.ScrollDirection.DOWN ? 1 : 0;
+        return true;
     }
 
     // -- drawing -------------------------------------------------------------
@@ -429,14 +441,6 @@ public class SerialConsole : ConsoleView {
         var layout = new Pango.Layout (area.get_pango_context ());
         layout.set_font_description (font);
         return layout;
-    }
-
-    private bool on_draw (Cairo.Context context) {
-        if (closed) {
-            return false;
-        }
-        paint (context, area.get_allocated_width (), area.get_allocated_height (), !is_connected || pending);
-        return false;
     }
 
     private void paint (Cairo.Context context, int width, int height, bool offline) {
@@ -596,60 +600,57 @@ public class SerialConsole : ConsoleView {
         end_col = forward ? sel_end_col : sel_start_col;
     }
 
-    private bool on_button_press (Gdk.EventButton event) {
+    private void on_button_press (uint button, int presses, double x, double y) {
         area.grab_focus ();
-        if (event.button == 2) {
-            paste (Gdk.SELECTION_PRIMARY);
-            return true;
+        if (button == Gdk.BUTTON_MIDDLE) {
+            paste (area.get_primary_clipboard ());
+            return;
         }
-        if (event.button != 1) {
-            return false;
+        if (button != Gdk.BUTTON_PRIMARY) {
+            return;
         }
-        if (event.type != Gdk.EventType.BUTTON_PRESS) {
+        if (presses > 1) {
             // Double click selects a word, triple the line: the first thing
             // anyone tries when copying a path.
-            select_word_or_line (event);
-            return true;
+            select_word_or_line (presses, x, y);
+            return;
         }
         int row, column;
-        position (event.x, event.y, out row, out column);
+        position (x, y, out row, out column);
         sel_start_row = sel_end_row = row;
         sel_start_col = sel_end_col = column;
         has_selection = true;
         selecting = true;
         invalidate ();
-        return true;
     }
 
-    private bool on_motion (Gdk.EventMotion event) {
+    private void on_motion (double x, double y) {
         if (!selecting) {
-            return false;
+            return;
         }
-        position (event.x, event.y, out sel_end_row, out sel_end_col);
+        position (x, y, out sel_end_row, out sel_end_col);
         invalidate ();
-        return true;
     }
 
-    private bool on_button_release (Gdk.EventButton event) {
-        if (event.button != 1 || !selecting) {
-            return false;
+    private void on_button_release (uint button) {
+        if (button != Gdk.BUTTON_PRIMARY || !selecting) {
+            return;
         }
         selecting = false;
         var text = selected_text ();
         if (text != "") {
             // X11's primary selection, which middle click pastes. Harmless
             // on Windows, where nothing reads it.
-            Gtk.Clipboard.get (Gdk.SELECTION_PRIMARY).set_text (text, -1);
+            area.get_primary_clipboard ().set_text (text);
         } else {
             has_selection = false;
             invalidate ();
         }
-        return true;
     }
 
-    private void select_word_or_line (Gdk.EventButton event) {
+    private void select_word_or_line (int presses, double x, double y) {
         int row, column;
-        position (event.x, event.y, out row, out column);
+        position (x, y, out row, out column);
         grid.lock ();
         var lines = terminal.screen.display (scroll_offset);
         var top = terminal.screen.scrollback.length - scroll_offset;
@@ -659,7 +660,7 @@ public class SerialConsole : ConsoleView {
             return;
         }
         var cells = lines[index].cells;
-        if (event.type == Gdk.EventType.TRIPLE_BUTTON_PRESS) {
+        if (presses > 2) {
             sel_start_col = 0;
             sel_end_col = cells.length;
         } else {
@@ -681,7 +682,7 @@ public class SerialConsole : ConsoleView {
         invalidate ();
         var text = selected_text ();
         if (text != "") {
-            Gtk.Clipboard.get (Gdk.SELECTION_PRIMARY).set_text (text, -1);
+            area.get_primary_clipboard ().set_text (text);
         }
     }
 
@@ -732,14 +733,21 @@ public class SerialConsole : ConsoleView {
         if (text == "") {
             return false;
         }
-        Gtk.Clipboard.get (Gdk.SELECTION_CLIPBOARD).set_text (text, -1);
+        area.get_clipboard ().set_text (text);
         report ("copied the selection");
         return true;
     }
 
-    /* The clipboard answers asynchronously: X11 has to ask the owner. */
-    public void paste (Gdk.Atom selection = Gdk.SELECTION_CLIPBOARD) {
-        Gtk.Clipboard.get (selection).request_text ((clipboard, text) => paste_text (text));
+    /* The clipboard answers asynchronously: its owner has to be asked. */
+    public void paste (Gdk.Clipboard? from = null) {
+        var clipboard = from ?? area.get_clipboard ();
+        clipboard.read_text_async.begin (null, (source, result) => {
+            try {
+                paste_text (clipboard.read_text_async.end (result));
+            } catch (Error e) {
+                debug ("nothing to paste: %s", e.message);
+            }
+        });
     }
 
     public bool paste_text (string? text) {
@@ -765,14 +773,13 @@ public class SerialConsole : ConsoleView {
 
     // -- input ---------------------------------------------------------------
 
-    private bool on_key (Gdk.EventKey event) {
+    private bool on_key (uint keyval, Gdk.ModifierType state) {
         if (client == null) {
             return false;
         }
-        var ctrl = (event.state & Gdk.ModifierType.CONTROL_MASK) != 0;
-        var shift = (event.state & Gdk.ModifierType.SHIFT_MASK) != 0;
-        var alt = (event.state & Gdk.ModifierType.MOD1_MASK) != 0;
-        var keyval = event.keyval;
+        var ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
+        var shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
+        var alt = (state & Gdk.ModifierType.ALT_MASK) != 0;
 
         if (ctrl && shift) {
             // The terminal's own bindings, on Ctrl+Shift because Ctrl+C has a

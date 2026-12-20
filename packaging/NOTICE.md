@@ -9,14 +9,14 @@ The main components, and the terms they are under:
 
 | Component | License |
 | --- | --- |
-| GTK 3, GLib, GdkPixbuf, Pango, ATK | LGPL-2.1-or-later |
-| spice-gtk | LGPL-2.1-or-later |
+| GTK 4, GLib, GdkPixbuf, Pango | LGPL-2.1-or-later |
+| spice-gtk (its spice-client-glib library) | LGPL-2.1-or-later |
 | GStreamer core and plugins | LGPL-2.1-or-later |
 | cairo | LGPL-2.1-or-later or MPL-1.1 |
 | openh264 | BSD-2-Clause |
 | libvpx | BSD-3-Clause |
 | libjpeg-turbo | BSD-like |
-| HarfBuzz | MIT |
+| HarfBuzz, graphene, libepoxy | MIT |
 | FreeType | FTL (or GPL-2.0-or-later, at your option) |
 | fontconfig, libpng, zlib | permissive, see `licenses/` |
 

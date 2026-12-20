@@ -56,6 +56,10 @@ public class BusyRow {
     }
 }
 
+/* What a tree view drags; the bindings leave its type out. */
+[CCode (cname = "gtk_tree_row_data_get_type", cheader_filename = "gtk/gtk.h")]
+private extern Type tree_row_type ();
+
 public class Sidebar : Gtk.Box {
     private enum Col {
         KEY,      // guest or node key, or "" for structural rows
@@ -67,7 +71,6 @@ public class Sidebar : Gtk.Box {
     }
 
     public const uint PULSE_MS = 100;
-    private const string DRAG_TARGET = "proxima/guest";
 
     public signal void guest_selected (string key);
     public signal void guest_activated (string key);
@@ -102,7 +105,7 @@ public class Sidebar : Gtk.Box {
     private bool dark = false;
     public bool is_dark { get { return dark; } }
     private Connection[] connections = {};
-    private Gtk.Menu? menu = null;
+    private Ui.Menu? menu = null;
     private bool suppress_selection = false;
     private GenericSet<string> saved_expanded = new GenericSet<string> (str_hash, str_equal);
     // An inline rename holds off rebuilds, which would take the editor away.
@@ -145,25 +148,36 @@ public class Sidebar : Gtk.Box {
             }
         });
         view.row_activated.connect (on_row_activated);
-        view.button_press_event.connect (on_button_press);
-        view.popup_menu.connect (on_popup_menu_key);
+        // Before the tree sees it, which would reduce a selection to one row.
+        var click = new Gtk.GestureClick ();
+        click.button = Gdk.BUTTON_SECONDARY;
+        click.propagation_phase = Gtk.PropagationPhase.CAPTURE;
+        click.pressed.connect ((presses, x, y) => {
+            click.set_state (Gtk.EventSequenceState.CLAIMED);
+            view.grab_focus ();
+            on_context_click (x, y);
+        });
+        view.add_controller (click);
+        var keys = new Gtk.EventControllerKey ();
+        keys.key_pressed.connect ((keyval, keycode, state) => {
+            if (keyval == Gdk.Key.Menu || (keyval == Gdk.Key.F10 && (state & Gdk.ModifierType.SHIFT_MASK) != 0)) {
+                return on_popup_menu_key ();
+            }
+            return false;
+        });
+        view.add_controller (keys);
 
         var search = build_search ();
-        pack_start (search, false, false, 0);
+        Ui.pack (this, search);
 
-        scroll = new Gtk.ScrolledWindow (null, null);
+        scroll = new Gtk.ScrolledWindow ();
         scroll.set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
-        scroll.add (view);
-        pack_start (scroll, true, true, 0);
+        scroll.child = view;
+        Ui.pack (this, scroll, true);
 
         empty_state = build_empty_state ();
-        pack_start (empty_state, true, true, 0);
+        Ui.pack (this, empty_state, true);
 
-        // A hidden sidebar must stay hidden through the window's show_all(),
-        // so its children are shown here and the sidebar itself opts out.
-        search.show_all ();
-        scroll.show_all ();
-        no_show_all = true;
     }
 
     // -- construction ------------------------------------------------------
@@ -175,7 +189,7 @@ public class Sidebar : Gtk.Box {
         // get wider than its neighbours.
         var spinner = new Gtk.CellRendererSpinner ();
         spinner.xpad = 2;
-        spinner.size = Gtk.IconSize.MENU;
+        spinner.size = Gtk.IconSize.NORMAL;
         spinner.active = true;
         column.pack_start (spinner, false);
         column.set_cell_data_func (spinner, (col, cell, model, row) => {
@@ -205,7 +219,7 @@ public class Sidebar : Gtk.Box {
         name_renderer.edited.connect (on_name_edited);
         name_renderer.editing_started.connect ((editable, path) => {
             if (editable is Gtk.Entry) {
-                ((Gtk.Entry) editable).insert_text.connect (on_name_insert);
+                ((Gtk.Entry) editable).get_delegate ().insert_text.connect (on_name_insert);
             }
         });
         name_renderer.editing_canceled.connect (end_editing);
@@ -225,7 +239,7 @@ public class Sidebar : Gtk.Box {
 
     private Gtk.Box build_search () {
         var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 4);
-        box.get_style_context ().add_class ("sidebar-search");
+        box.add_css_class ("sidebar-search");
 
         search_entry = new Gtk.SearchEntry ();
         search_entry.placeholder_text = "Search guests";
@@ -235,14 +249,14 @@ public class Sidebar : Gtk.Box {
             rebuild ();
             filter_changed ();
         });
-        box.pack_start (search_entry, true, true, 0);
+        Ui.pack (box, search_entry, true);
 
         view_button = new Gtk.Button ();
-        view_button.relief = Gtk.ReliefStyle.NONE;
-        view_image = new Gtk.Image.from_icon_name ("folder-symbolic", Gtk.IconSize.MENU);
-        view_button.add (view_image);
+        view_button.has_frame = false;
+        view_image = new Gtk.Image.from_icon_name ("folder-symbolic");
+        view_button.child = view_image;
         view_button.clicked.connect (cycle_view);
-        box.pack_start (view_button, false, false, 0);
+        Ui.pack (box, view_button);
         update_view_button ();
         return box;
     }
@@ -251,29 +265,72 @@ public class Sidebar : Gtk.Box {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 10);
         box.valign = Gtk.Align.CENTER;
         box.halign = Gtk.Align.CENTER;
-        box.no_show_all = true;
+        box.visible = false;
 
         var label = new Gtk.Label ("No connections");
-        label.get_style_context ().add_class ("dim");
-        box.pack_start (label, false, false, 0);
+        label.add_css_class ("dim");
+        Ui.pack (box, label);
 
         var button = new Gtk.Button.with_label ("Connect...");
         button.clicked.connect (() => connect_requested ());
-        box.pack_start (button, false, false, 0);
-        label.show ();
-        button.show ();
+        Ui.pack (box, button);
         return box;
     }
 
-    /* Dragging a guest onto a folder moves it, in folder view only. A
-     * private target keeps drops from other applications out. */
+    /* Dragging a guest onto a folder moves it, in folder view only. What is
+     * dragged is whatever is selected; the tree's own row data only says the
+     * drag began here. */
     private void setup_dnd () {
-        Gtk.TargetEntry[] targets = { { DRAG_TARGET, Gtk.TargetFlags.SAME_WIDGET, 0 } };
-        view.drag_data_get.connect (on_drag_data_get);
-        view.drag_data_received.connect (on_drag_data_received);
-        view.drag_motion.connect (on_drag_motion);
-        view.enable_model_drag_source (Gdk.ModifierType.BUTTON1_MASK, targets, Gdk.DragAction.MOVE);
-        view.enable_model_drag_dest (targets, Gdk.DragAction.MOVE);
+        var rows = new Gdk.ContentFormats.for_gtype (tree_row_type ());
+        view.enable_model_drag_source (Gdk.ModifierType.BUTTON1_MASK, rows, Gdk.DragAction.MOVE);
+        var drop = new Gtk.DropTarget (tree_row_type (), Gdk.DragAction.MOVE);
+        drop.accept.connect ((offer) => folder_view && offer.drag != null
+                                        && offer.formats.contain_gtype (tree_row_type ()));
+        drop.motion.connect ((x, y) => {
+            Gtk.TreePath? path;
+            var target = drop_folder (x, y, out path);
+            view.set_drag_dest_row (path, Gtk.TreeViewDropPosition.INTO_OR_AFTER);
+            return target != null ? Gdk.DragAction.MOVE : 0;
+        });
+        drop.leave.connect (() => view.set_drag_dest_row (null, Gtk.TreeViewDropPosition.INTO_OR_AFTER));
+        drop.drop.connect ((value, x, y) => {
+            Gtk.TreePath? path;
+            var target = drop_folder (x, y, out path);
+            view.set_drag_dest_row (null, Gtk.TreeViewDropPosition.INTO_OR_AFTER);
+            if (target == null) {
+                return false;
+            }
+            foreach (var key in selected_keys ()) {
+                if (guests.contains (key)) {
+                    guest_moved (key, target);
+                }
+            }
+            return true;
+        });
+        view.add_controller (drop);
+    }
+
+    /* The folder a point stands for: "" for the root, null for a row that
+     * takes nothing. */
+    private string? drop_folder (double x, double y, out Gtk.TreePath? path) {
+        Gtk.TreeViewDropPosition position;
+        if (!view.get_dest_row_at_pos ((int) x, (int) y, out path, out position) || path == null) {
+            path = null;
+            return "";
+        }
+        Gtk.TreeIter row;
+        store.get_iter (out row, path);
+        var kind = row_string (store, row, Col.KIND);
+        if (kind == "connection") {
+            return "";
+        }
+        if (kind != "folder") {
+            path = null;
+            return null;
+        }
+        var id = row_string (store, row, Col.ID);
+        var tab = id.index_of ("\t");
+        return tab >= 0 ? id.substring (tab + 1) : id;
     }
 
     // -- busy rows ---------------------------------------------------------
@@ -354,7 +411,7 @@ public class Sidebar : Gtk.Box {
     }
 
     public void update_view_button () {
-        view_image.set_from_icon_name (SidebarViews.icon (view_mode), Gtk.IconSize.MENU);
+        view_image.set_from_icon_name (SidebarViews.icon (view_mode));
         view_button.tooltip_text = "Grouped by %s".printf (view_mode);
     }
 
@@ -1059,67 +1116,6 @@ public class Sidebar : Gtk.Box {
         return true;
     }
 
-    // -- drag and drop -----------------------------------------------------
-
-    private void on_drag_data_get (Gdk.DragContext context, Gtk.SelectionData data, uint info, uint time) {
-        var keys = selected_keys ();
-        if (keys.length > 0) {
-            data.set (data.get_target (), 8, string.joinv ("\n", keys).data);
-        }
-    }
-
-    private bool on_drag_motion (Gdk.DragContext context, int x, int y, uint time) {
-        if (!folder_view) {
-            Gdk.drag_status (context, 0, time);
-            return true;
-        }
-        Gtk.TreePath? path;
-        Gtk.TreeViewDropPosition position;
-        if (!view.get_dest_row_at_pos (x, y, out path, out position) || path == null) {
-            Gdk.drag_status (context, Gdk.DragAction.MOVE, time);
-            return true;
-        }
-        Gtk.TreeIter row;
-        store.get_iter (out row, path);
-        var kind = row_string (store, row, Col.KIND);
-        var allowed = kind == "folder" || kind == "connection";
-        Gdk.drag_status (context, allowed ? Gdk.DragAction.MOVE : 0, time);
-        return true;
-    }
-
-    private void on_drag_data_received (Gdk.DragContext context, int x, int y, Gtk.SelectionData data,
-                                        uint info, uint time) {
-        Signal.stop_emission_by_name (view, "drag-data-received");
-        if (!folder_view) {
-            Gtk.drag_finish (context, false, false, time);
-            return;
-        }
-        var payload = data.get_data ();
-        var text = payload != null && payload.length > 0 ? Wire.text (payload) : "";
-        var target = "";
-        Gtk.TreePath? path;
-        Gtk.TreeViewDropPosition position;
-        if (view.get_dest_row_at_pos (x, y, out path, out position) && path != null) {
-            Gtk.TreeIter row;
-            store.get_iter (out row, path);
-            var kind = row_string (store, row, Col.KIND);
-            if (kind == "folder") {
-                var id = row_string (store, row, Col.ID);
-                var tab = id.index_of ("\t");
-                target = tab >= 0 ? id.substring (tab + 1) : id;
-            } else if (kind != "connection") {
-                Gtk.drag_finish (context, false, false, time);
-                return;
-            }
-        }
-        foreach (var key in text.split ("\n")) {
-            if (key != "" && guests.contains (key)) {
-                guest_moved (key, target);
-            }
-        }
-        Gtk.drag_finish (context, true, false, time);
-    }
-
     // -- events ------------------------------------------------------------
 
     /* Both signals every time, empty ones included: a node's page has to
@@ -1129,7 +1125,7 @@ public class Sidebar : Gtk.Box {
         node_selected (selected_node_key () ?? "");
     }
 
-    private void on_row_activated (Gtk.TreePath path, Gtk.TreeViewColumn column) {
+    private void on_row_activated (Gtk.TreePath path, Gtk.TreeViewColumn? column) {
         Gtk.TreeIter row;
         store.get_iter (out row, path);
         var key = row_string (store, row, Col.KEY);
@@ -1147,14 +1143,17 @@ public class Sidebar : Gtk.Box {
         }
     }
 
-    private bool on_button_press (Gdk.EventButton event) {
-        if (event.type != Gdk.EventType.BUTTON_PRESS || event.button != 3) {
-            return false;
+    private void on_context_click (double x, double y) {
+        // The menu hangs from the sidebar itself.
+        Graphene.Point at;
+        if (view.compute_point (this, { (float) x, (float) y }, out at)) {
+            menu_x = at.x;
+            menu_y = at.y;
         }
         Gtk.TreePath? path;
-        if (!view.get_path_at_pos ((int) event.x, (int) event.y, out path, null, null, null) || path == null) {
-            show_background_menu (event);
-            return true;
+        if (!view.get_path_at_pos ((int) x, (int) y, out path, null, null, null) || path == null) {
+            show_background_menu ();
+            return;
         }
         var selection = view.get_selection ();
         if (!selection.path_is_selected (path)) {
@@ -1165,31 +1164,29 @@ public class Sidebar : Gtk.Box {
         store.get_iter (out row, path);
         var kind = row_string (store, row, Col.KIND);
         if (kind == "connection") {
-            show_connection_menu (row_string (store, row, Col.ID), event);
-            return true;
+            show_connection_menu (row_string (store, row, Col.ID));
+        } else if (kind == "node") {
+            show_node_menu (row_string (store, row, Col.KEY));
+        } else {
+            var chosen = selected_guests ();
+            // A folder or "Loading..." has nothing of its own to offer.
+            if (chosen.length > 0) {
+                show_menu (chosen);
+            }
         }
-        if (kind == "node") {
-            show_node_menu (row_string (store, row, Col.KEY), event);
-            return true;
-        }
-        var chosen = selected_guests ();
-        if (chosen.length == 0) {
-            // A folder or "Loading...": nothing of its own to offer.
-            return true;
-        }
-        show_menu (chosen, event);
-        return true;
     }
 
     private bool on_popup_menu_key () {
+        menu_x = get_width () / 2;
+        menu_y = get_height () / 3;
         var chosen = selected_guests ();
         if (chosen.length > 0) {
-            show_menu (chosen, null);
+            show_menu (chosen);
             return true;
         }
         var node_key = selected_node_key ();
         if (node_key != null) {
-            show_node_menu (node_key, null);
+            show_node_menu (node_key);
             return true;
         }
         return false;
@@ -1197,30 +1194,28 @@ public class Sidebar : Gtk.Box {
 
     // -- menus -------------------------------------------------------------
 
-    private void popup (Gtk.Menu next, Gdk.Event? event) {
-        next.show_all ();
+    private double menu_x;
+    private double menu_y;
+
+    private void popup (Ui.Menu next) {
         menu = next;
-        if (event != null) {
-            next.popup_at_pointer (event);
-        } else {
-            next.popup_at_widget (view, Gdk.Gravity.CENTER, Gdk.Gravity.NORTH_WEST, null);
-        }
+        next.popup_at (this, menu_x, menu_y);
     }
 
-    private Gtk.MenuItem item (Gtk.Menu into, string label) {
-        var entry = new Gtk.MenuItem.with_label (label);
+    private Ui.MenuItem item (Ui.Menu into, string label) {
+        var entry = new Ui.MenuItem.with_label (label);
         into.append (entry);
         return entry;
     }
 
-    private void show_background_menu (Gdk.Event event) {
-        var next = new Gtk.Menu ();
-        item (next, "Connect...").activate.connect (() => connect_requested ());
-        popup (next, event);
+    private void show_background_menu () {
+        var next = new Ui.Menu ();
+        item (next, "Connect...").chosen.connect (() => connect_requested ());
+        popup (next);
     }
 
-    private void show_connection_menu (string connection_id, Gdk.Event event) {
-        var next = new Gtk.Menu ();
+    private void show_connection_menu (string connection_id) {
+        var next = new Ui.Menu ();
         Connection? connection = null;
         foreach (var candidate in connections) {
             if (candidate.id == connection_id) {
@@ -1228,67 +1223,67 @@ public class Sidebar : Gtk.Box {
             }
         }
         if (connection != null && connection.state == ConnectionState.FAILED) {
-            item (next, "Reconnect").activate.connect (() => reconnect_requested (connection_id));
+            item (next, "Reconnect").chosen.connect (() => reconnect_requested (connection_id));
         }
         var datacenter = item (next, "Datacenter...");
         datacenter.sensitive = connection == null || connection.state != ConnectionState.FAILED;
         datacenter.tooltip_text = "Backup jobs, pools, high availability, storage and cluster options";
-        datacenter.activate.connect (() => datacenter_requested (connection_id));
-        next.append (new Gtk.SeparatorMenuItem ());
-        item (next, "Disconnect").activate.connect (() => disconnect_requested (connection_id));
-        next.append (new Gtk.SeparatorMenuItem ());
-        item (next, "Connect...").activate.connect (() => connect_requested ());
-        popup (next, event);
+        datacenter.chosen.connect (() => datacenter_requested (connection_id));
+        next.separate ();
+        item (next, "Disconnect").chosen.connect (() => disconnect_requested (connection_id));
+        next.separate ();
+        item (next, "Connect...").chosen.connect (() => connect_requested ());
+        popup (next);
     }
 
     /* Read it, or get a shell on it. */
-    private void show_node_menu (string key, Gdk.Event? event) {
+    private void show_node_menu (string key) {
         var node = nodes.lookup (key);
         var online = node == null || node.online;
-        var next = new Gtk.Menu ();
-        item (next, "Open Node").activate.connect (() => node_activated (key));
+        var next = new Ui.Menu ();
+        item (next, "Open Node").chosen.connect (() => node_activated (key));
         var shell = item (next, "Open Shell");
         shell.sensitive = online;
         shell.tooltip_text = online ? "A terminal on the node itself, as the web interface's Shell is"
                                     : "The node is not answering.";
-        shell.activate.connect (() => node_action (key, "shell"));
-        next.append (new Gtk.SeparatorMenuItem ());
+        shell.chosen.connect (() => node_action (key, "shell"));
+        next.separate ();
         string[] actions = { "create_vm", "create_ct", "storage", "manage" };
         string[] labels = { "Create Virtual Machine...", "Create Container...", "Storage...", "Manage Node..." };
         for (int i = 0; i < actions.length; i++) {
             var action = actions[i];
             var entry = item (next, labels[i]);
             entry.sensitive = online;
-            entry.activate.connect (() => node_action (key, action));
+            entry.chosen.connect (() => node_action (key, action));
         }
-        next.append (new Gtk.SeparatorMenuItem ());
-        item (next, "Refresh").activate.connect (() => node_action (key, "refresh"));
-        popup (next, event);
+        next.separate ();
+        item (next, "Refresh").chosen.connect (() => node_action (key, "refresh"));
+        popup (next);
     }
 
-    private void show_menu (Guest[] chosen, Gdk.Event? event) {
-        var next = new Gtk.Menu ();
+    private void show_menu (Guest[] chosen) {
+        var next = new Ui.Menu ();
         if (chosen.length > 1) {
             build_bulk_menu (next, chosen);
         } else {
             build_single_menu (next, chosen[0]);
         }
-        popup (next, event);
+        popup (next);
     }
 
     /* Snapshots are deliberately absent: they are on the toolbar and in the
      * VM menu, and a menu that lists everything is one nobody reads. */
-    private void build_single_menu (Gtk.Menu into, Guest guest) {
+    private void build_single_menu (Ui.Menu into, Guest guest) {
         var key = guest.key;
         if (guest.template) {
             // Cloning is the only thing you do with a template.
-            item (into, "Clone...").activate.connect (() => clone_requested (key));
-            into.append (new Gtk.SeparatorMenuItem ());
+            item (into, "Clone...").chosen.connect (() => clone_requested (key));
+            into.separate ();
             append_common_items (into, guest);
             return;
         }
-        item (into, "Open Console").activate.connect (() => guest_action (key, "console"));
-        into.append (new Gtk.SeparatorMenuItem ());
+        item (into, "Open Console").chosen.connect (() => guest_action (key, "console"));
+        into.separate ();
         foreach (var action in Actions.visible_actions (guest)) {
             if (!(guest.kind in action.kinds)) {
                 continue;
@@ -1296,13 +1291,13 @@ public class Sidebar : Gtk.Box {
             var entry = item (into, action.label);
             entry.sensitive = Actions.enabled_for (action, guest);
             var name = action.name;
-            entry.activate.connect (() => guest_action (key, name));
+            entry.chosen.connect (() => guest_action (key, name));
         }
-        into.append (new Gtk.SeparatorMenuItem ());
+        into.separate ();
         append_common_items (into, guest);
     }
 
-    private void append_common_items (Gtk.Menu into, Guest guest) {
+    private void append_common_items (Ui.Menu into, Guest guest) {
         var key = guest.key;
         var host = nodes.lookup ("%s/%s".printf (guest.connection, guest.node));
         var online = host == null || host.online;
@@ -1318,29 +1313,29 @@ public class Sidebar : Gtk.Box {
             }
             var entry = item (into, manage[i, 1]);
             entry.sensitive = online && (action != "template" || !guest.running);
-            entry.activate.connect (() => guest_action (key, action));
+            entry.chosen.connect (() => guest_action (key, action));
         }
-        into.append (new Gtk.SeparatorMenuItem ());
-        item (into, "Rename...").activate.connect (() => start_rename (key));
+        into.separate ();
+        item (into, "Rename...").chosen.connect (() => start_rename (key));
         if (folder_view) {
             // Existing folders are a drag away; a new one has no other way in.
-            item (into, "Move to New Subfolder...").activate.connect (() => new_subfolder (key));
+            item (into, "Move to New Subfolder...").chosen.connect (() => new_subfolder (key));
         }
         var delete = item (into, "Delete...");
         var reason = delete_blocked_reason (guest);
         delete.sensitive = reason == null;
         delete.tooltip_text = reason ?? "Destroy this guest and its disks";
-        delete.activate.connect (() => delete_requested (key));
+        delete.chosen.connect (() => delete_requested (key));
 
-        into.append (new Gtk.SeparatorMenuItem ());
-        item (into, "Refresh").activate.connect (() => guest_action (key, "refresh"));
+        into.separate ();
+        item (into, "Refresh").chosen.connect (() => guest_action (key, "refresh"));
 
         // Containers have none of the console settings this dialog holds.
         if (!guest.is_container) {
-            into.append (new Gtk.SeparatorMenuItem ());
+            into.separate ();
             var settings = item (into, "Settings");
             settings.tooltip_text = "Console settings for this VM, stored on the server";
-            settings.activate.connect (() => settings_requested (key));
+            settings.chosen.connect (() => settings_requested (key));
         }
     }
 
@@ -1358,10 +1353,10 @@ public class Sidebar : Gtk.Box {
         return null;
     }
 
-    private void build_bulk_menu (Gtk.Menu into, Guest[] chosen) {
+    private void build_bulk_menu (Ui.Menu into, Guest[] chosen) {
         var heading = item (into, "%d guests selected".printf (chosen.length));
         heading.sensitive = false;
-        into.append (new Gtk.SeparatorMenuItem ());
+        into.separate ();
 
         foreach (var action in Actions.power_actions ()) {
             if (action.name == "resume") {
@@ -1386,10 +1381,10 @@ public class Sidebar : Gtk.Box {
             var entry = item (into, "%s (%d)".printf (label, applicable));
             entry.sensitive = applicable > 0;
             var name = action.name;
-            entry.activate.connect (() => bulk_action (name));
+            entry.chosen.connect (() => bulk_action (name));
         }
 
-        into.append (new Gtk.SeparatorMenuItem ());
+        into.separate ();
         var snapshot = item (into, "Take Snapshot (%d)".printf (chosen.length));
         var any = false;
         foreach (var guest in chosen) {
@@ -1398,7 +1393,7 @@ public class Sidebar : Gtk.Box {
             }
         }
         snapshot.sensitive = any;
-        snapshot.activate.connect (() => bulk_action ("snapshot-take"));
+        snapshot.chosen.connect (() => bulk_action ("snapshot-take"));
     }
 }
 
