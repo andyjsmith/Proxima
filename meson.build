@@ -75,6 +75,8 @@ core_sources = files(
   'src/console/rfb.vala',
   'src/console/keys.vala',
   'src/console/vtkeys.vala',
+  'src/console/scancodes.vala',
+  'src/console/viewport.vala',
   'src/console/vt.vala',
   'src/console/termproxy.vala',
 )
@@ -135,6 +137,22 @@ if not spice.found() and not get_option('spice').disabled()
     error('spice-client-gtk-3.0 was required and not found')
   endif
 endif
+
+# The half of spice-gtk that has no GTK in it, for the GTK 4 display. Found
+# the same two ways, for the same reason.
+spice_glib_dep = dependency('spice-client-glib-2.0', version: '>= 0.37', required: false)
+if not spice_glib_dep.found() and find_program('pkg-config', required: false).found()
+  glib_probe = run_command('pkg-config', '--variable=includedir', 'spice-client-glib-2.0', check: false)
+  glib_lib = cc.find_library('spice-client-glib-2.0', required: false)
+  if glib_probe.returncode() == 0 and glib_lib.found()
+    glib_inc = glib_probe.stdout().strip()
+    spice_glib_dep = declare_dependency(
+      dependencies: [glib_lib],
+      compile_args: ['-I' + glib_inc / 'spice-client-glib-2.0', '-I' + glib_inc / 'spice-1'],
+    )
+  endif
+endif
+
 if spice.found()
   ui_deps += spice
   ui_vala_args += ['--define=HAVE_SPICE']
@@ -247,5 +265,26 @@ executable(
   win_subsystem: get_option('buildtype') == 'release' ? 'windows' : 'console',
   install: true,
 )
+
+# The GTK 4 port, as far as it has got: a window to try the new SPICE
+# display and the text in. It shares the core with the app above.
+gtk4 = dependency('gtk4', version: '>= 4.14', required: get_option('gtk4'))
+if gtk4.found() and spice_glib_dep.found()
+  preview_args = ['--pkg', 'input_platform', '--pkg', 'spice-frames', '--pkg', 'spice-client-glib-2.0']
+  if host_machine.system() == 'darwin'
+    preview_args += ['--define=DARWIN']
+  endif
+  executable(
+    'proxima-gtk4-preview',
+    files(
+      'src/gtk4/input_platform.c',
+      'src/gtk4/guest_view.vala',
+      'src/gtk4/spice_display.vala',
+      'src/gtk4/preview.vala',
+    ),
+    dependencies: [core_dep, gtk4, spice_glib_dep],
+    vala_args: preview_args,
+  )
+endif
 
 subdir('tests')
