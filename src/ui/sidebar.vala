@@ -1325,11 +1325,11 @@ public class Sidebar : Gtk.Box {
             // Existing folders are a drag away; a new one has no other way in.
             item (into, "Move to New Subfolder...").chosen.connect (() => new_subfolder (key));
         }
-        var delete = item (into, "Delete...");
+        var destroy_item = item (into, "Delete...");
         var reason = delete_blocked_reason (guest);
-        delete.sensitive = reason == null;
-        delete.tooltip_text = reason ?? "Destroy this guest and its disks";
-        delete.chosen.connect (() => delete_requested (key));
+        destroy_item.sensitive = reason == null;
+        destroy_item.tooltip_text = reason ?? "Destroy this guest and its disks";
+        destroy_item.chosen.connect (() => delete_requested (key));
 
         into.separate ();
         item (into, "Refresh").chosen.connect (() => guest_action (key, "refresh"));

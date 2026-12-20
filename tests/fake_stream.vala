@@ -132,7 +132,7 @@ public class Mailbox : Object {
         queue.push (value);
     }
 
-    public string? get (int ms = 4000) {
+    public new string? get (int ms = 4000) {
         return queue.timeout_pop ((uint64) ms * 1000);
     }
 }
