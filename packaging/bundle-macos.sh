@@ -18,7 +18,9 @@
 # signed again ad hoc: install_name_tool breaks the signature, and arm64 will
 # not run a binary without a valid one.
 
-set -euo pipefail
+set -Eeuo pipefail
+# Says where it stopped, as an annotation GitHub shows beside the run.
+trap 'echo "::error file=packaging/bundle-macos.sh,line=$LINENO::stopped at: $BASH_COMMAND"' ERR
 
 # The bash macOS ships is 3.2, which has no associative arrays.
 if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
@@ -77,7 +79,12 @@ resolve() {
             [ -f "$ref" ] && { echo "$ref"; return; } ;;
     esac
     # Last resort: Homebrew links every keg's libraries into its own lib.
-    [ -f "$brew/lib/$name" ] && echo "$brew/lib/$name"
+    if [ -f "$brew/lib/$name" ]; then
+        echo "$brew/lib/$name"
+    else
+        # Not the end of it: the smoke test says whether it was needed.
+        echo "not found: $ref, for something in $from_dir" >&2
+    fi
 }
 
 # The libraries a Mach-O file loads, one per line: otool's first line is the
@@ -206,8 +213,18 @@ for file in "${!origin[@]}"; do
     while read -r old; do
         args+=(-delete_rpath "$old")
     done < <(otool -l "$file" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | sort -u)
-    args+=(-add_rpath "$(rpath_for "$file")")
-    install_name_tool "${args[@]}" "$file" 2>/dev/null
+    # On its own: one run will not delete an rpath and add the same one back.
+    # It warns every time that the signature is broken, which is seen to below.
+    for step in change add; do
+        if [ "$step" = add ]; then
+            args=(-add_rpath "$(rpath_for "$file")")
+        fi
+        [ "${#args[@]}" -gt 0 ] || continue
+        if ! said="$(install_name_tool "${args[@]}" "$file" 2>&1)"; then
+            echo "::error::install_name_tool, $(basename "$file"): $said"
+            exit 1
+        fi
+    done
 done
 
 # -- Info.plist, icon and marker ------------------------------------------------------
