@@ -14,6 +14,7 @@ public class SpiceClipboard : Object {
     private const uint32 NONE = 0;
     private const uint32 TEXT = 1;        // VD_AGENT_CLIPBOARD_UTF8_TEXT
     private const uint32 PNG = 2;         // VD_AGENT_CLIPBOARD_IMAGE_PNG
+    private const uint32 CAP_BY_DEMAND = 5;  // VD_AGENT_CAP_CLIPBOARD_BY_DEMAND
     private const uint32 CAP_CRLF = 9;    // VD_AGENT_CAP_GUEST_LINEEND_CRLF
 
     private Spice.MainChannel channel;
@@ -45,13 +46,20 @@ public class SpiceClipboard : Object {
         changed_handler = clipboard.changed.connect (() => {
             // What the guest gave us is not news to the guest. Another
             // guest's console has its own provider, and does offer it.
-            if (from_guest == null || clipboard.content != from_guest) {
+            if (!holds_guest_content ()) {
                 offer ();
             }
         });
         handlers += channel.notify["agent-connected"].connect (() => {
             offered = false;
             offer ();
+        });
+        // The agent says what it can do a moment after it connects, and
+        // nothing can be offered before that.
+        handlers += channel.main_agent_update.connect (() => {
+            if (!offered && !holds_guest_content ()) {
+                offer ();
+            }
         });
         handlers += channel.main_clipboard_selection_grab.connect (on_guest_offer);
         handlers += channel.main_clipboard_selection.connect (on_guest_data);
@@ -65,15 +73,20 @@ public class SpiceClipboard : Object {
             changed_handler = 0;
         }
         foreach (var handler in handlers) {
-            channel.disconnect (handler);
+            // Not channel.disconnect (), which would drop the connection.
+            SignalHandler.disconnect (channel, handler);
         }
         handlers = {};
     }
 
     // -- this computer to the guest --------------------------------------------
 
+    private bool holds_guest_content () {
+        return from_guest != null && clipboard.content == from_guest;
+    }
+
     private void offer () {
-        if (!enabled || !channel.agent_connected) {
+        if (!enabled || !channel.agent_connected || !channel.agent_test_capability (CAP_BY_DEMAND)) {
             return;
         }
         uint32[] kinds = {};

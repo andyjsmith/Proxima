@@ -582,14 +582,9 @@ public class SpiceConsole : ConsoleView {
 
     private static int[] monitor_ids (Spice.DisplayChannel channel) {
         int[] ids = {};
-        var monitors = channel.monitors;
-        if (monitors != null) {
-            for (uint i = 0; i < monitors.length; i++) {
-                var monitor = monitors.index (i);
-                // A head the guest switched off is listed at zero size.
-                if (monitor == null || monitor.width == 0 || monitor.height == 0) {
-                    continue;
-                }
+        foreach (var monitor in SpiceDisplay.monitors_of (channel)) {
+            // A head the guest switched off is listed at zero size.
+            if (monitor.width > 0 && monitor.height > 0) {
                 ids += (int) monitor.id;
             }
         }

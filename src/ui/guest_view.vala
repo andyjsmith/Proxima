@@ -9,13 +9,9 @@
 namespace Proxima {
 
 public class GuestView : Gtk.Widget {
-    /* Pixel layouts, numbered as SPICE numbers them. */
-    public const int FORMAT_555 = 16;
-    public const int FORMAT_565 = 80;
-    public const int FORMAT_XRGB = 32;
-    public const int FORMAT_ARGB = 96;
-
     private const uint RESIZE_SETTLE_MS = 150;
+    /* The longest a change waits for the rest of what came with it. */
+    private const int64 LONGEST_WAIT_US = 33000;
 
     public enum Button {
         LEFT = 1,
@@ -76,15 +72,9 @@ public class GuestView : Gtk.Widget {
     public bool keyboard_grabbed { get; private set; }
     public bool pointer_grabbed { get; private set; }
 
-    private uint8* source = null;
-    private int format;
-    private int stride;
-    private int area_x;
-    private int area_y;
-    private int area_width;
-    private int area_height;
-    private Gdk.Texture? texture;
-    private bool stale;
+    private GuestPicture screen = new GuestPicture ();
+    private uint redraw_source;
+    private int64 waiting_since;
 
     private Viewport viewport = new Viewport ();
     private double scale = 1;
@@ -187,96 +177,62 @@ public class GuestView : Gtk.Widget {
     /* Show part of a framebuffer. The memory stays the caller's, who calls
      * damaged() when it changes and clear_source() before it goes. */
     public void set_source (uint8* data, int format, int stride, int x, int y, int width, int height) {
-        source = data;
-        this.format = format;
-        this.stride = stride;
-        var resized = width != area_width || height != area_height;
-        area_x = x;
-        area_y = y;
-        area_width = width;
-        area_height = height;
-        stale = true;
+        var resized = width != screen.width || height != screen.height;
+        screen.set_source (data, format, stride, x, y, width, height);
         if (resized) {
             relayout ();
         }
-        queue_draw ();
+        redraw_soon ();
     }
 
     /* The last picture stays up: a guest changing mode should not flash. */
     public void clear_source () {
-        source = null;
-        stale = false;
+        screen.clear_source ();
     }
 
     /* In the framebuffer's coordinates, which may cover other monitors. */
     public void damaged (int x, int y, int width, int height) {
-        if (x < area_x + area_width && x + width > area_x && y < area_y + area_height && y + height > area_y) {
-            stale = true;
-            queue_draw ();
+        if (screen.damaged (x, y, width, height)) {
+            redraw_soon ();
         }
     }
 
-    /* A texture never changes once made, so each frame that differs is a
-     * new one. Damage between two frames is one copy, however much came. */
-    private void refresh_texture () {
-        if (!stale || source == null || area_width <= 0 || area_height <= 0) {
+    /* A guest's one change arrives as many commands: what a window uncovered,
+     * then the window, strip by strip. GTK paints ahead of the idle callbacks
+     * the SPICE library hands those over in, so drawing at once shows every
+     * step of it and holds up the rest. Waiting for a lull shows whole
+     * frames; a guest that never pauses is still drawn at a steady rate. */
+    private void redraw_soon () {
+        if (redraw_source != 0) {
+            if (get_monotonic_time () - waiting_since >= LONGEST_WAIT_US) {
+                Source.remove (redraw_source);
+                redraw_source = 0;
+                queue_draw ();
+            }
             return;
         }
-        stale = false;
-        var row = (size_t) area_width * 4;
-        var pixels = new uint8[row * area_height];
-        for (int line = 0; line < area_height; line++) {
-            uint8* from = source + (ssize_t) (area_y + line) * stride;
-            uint8* to = (uint8*) pixels + line * row;
-            if (format == FORMAT_555 || format == FORMAT_565) {
-                expand_row ((uint16*) from + area_x, (uint32*) to);
-            } else {
-                Memory.copy (to, from + (size_t) area_x * 4, row);
-            }
-        }
-        texture = new Gdk.MemoryTexture (area_width, area_height, Gdk.MemoryFormat.B8G8R8X8,
-                                         new Bytes.take ((owned) pixels), row);
-    }
-
-    private void expand_row (uint16* from, uint32* to) {
-        for (int i = 0; i < area_width; i++) {
-            uint32 pixel = from[i];
-            uint32 red, green;
-            uint32 blue = pixel & 0x1f;
-            if (format == FORMAT_565) {
-                red = (pixel >> 11) & 0x1f;
-                green = (pixel >> 5) & 0x3f;
-                green = (green << 2) | (green >> 4);
-            } else {
-                red = (pixel >> 10) & 0x1f;
-                green = (pixel >> 5) & 0x1f;
-                green = (green << 3) | (green >> 2);
-            }
-            to[i] = (((red << 3) | (red >> 2)) << 16) | (green << 8) | (blue << 3) | (blue >> 2);
-        }
+        waiting_since = get_monotonic_time ();
+        redraw_source = Idle.add (() => {
+            redraw_source = 0;
+            queue_draw ();
+            return false;
+        }, Priority.LOW);
     }
 
     public override void snapshot (Gtk.Snapshot snapshot) {
-        refresh_texture ();
         Gdk.RGBA black = { 0, 0, 0, 1 };
         snapshot.append_color (black, rect (0, 0, get_width (), get_height ()));
-        if (texture == null || viewport.width <= 0) {
+        if (viewport.width <= 0) {
             return;
-        }
-        Gsk.ScalingFilter filter = Gsk.ScalingFilter.LINEAR;
-        if (viewport.exact) {
-            filter = Gsk.ScalingFilter.NEAREST;
-        } else if (viewport.width * scale < area_width) {
-            filter = Gsk.ScalingFilter.TRILINEAR;
         }
         if (stale_picture) {
             push_grey (snapshot);
         }
-        snapshot.append_scaled_texture (texture, filter, rect (viewport.x, viewport.y, viewport.width,
-                                                               viewport.height));
+        screen.refresh (viewport.exact);
+        screen.draw (snapshot, viewport.x, viewport.y, viewport.width, viewport.height);
         if (relative && !cursor_hidden && cursor_image != null) {
-            var factor_x = viewport.width / area_width;
-            var factor_y = viewport.height / area_height;
+            var factor_x = viewport.width / screen.width;
+            var factor_y = viewport.height / screen.height;
             snapshot.append_texture (cursor_image, rect (viewport.x + (cursor_x - cursor_hot_x) * factor_x,
                                                          viewport.y + (cursor_y - cursor_hot_y) * factor_y,
                                                          cursor_image.get_width () * factor_x,
@@ -302,8 +258,7 @@ public class GuestView : Gtk.Widget {
 
     /* The picture as the guest sent it, at the guest's own size. */
     public Gdk.Texture? picture () {
-        refresh_texture ();
-        return texture;
+        return screen.whole ();
     }
 
     private static Graphene.Rect rect (double x, double y, double width, double height) {
@@ -325,7 +280,7 @@ public class GuestView : Gtk.Widget {
     }
 
     private void relayout () {
-        viewport.update (area_width, area_height, get_width (), get_height (), scale, fit, zoom);
+        viewport.update (screen.width, screen.height, get_width (), get_height (), scale, fit, zoom);
         queue_draw ();
         int width, height;
         Viewport.wanted_size (get_width (), get_height (), scale, zoom, out width, out height);
@@ -653,6 +608,10 @@ public class GuestView : Gtk.Widget {
         if (resize_source != 0) {
             Source.remove (resize_source);
             resize_source = 0;
+        }
+        if (redraw_source != 0) {
+            Source.remove (redraw_source);
+            redraw_source = 0;
         }
         base.unrealize ();
     }

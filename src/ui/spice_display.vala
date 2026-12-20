@@ -168,6 +168,20 @@ public class SpiceDisplay : GuestView {
 
     // -- the picture ---------------------------------------------------------------
 
+    /* The guest's layout. The array holds the structs themselves, while
+     * Vala's own index() would read it as an array of pointers. */
+    public static Spice.DisplayMonitorConfig[] monitors_of (Spice.DisplayChannel channel) {
+        Spice.DisplayMonitorConfig[] found = {};
+        var monitors = channel.monitors;
+        if (monitors != null) {
+            var first = (Spice.DisplayMonitorConfig*) ((Array<uint8>) monitors).data;
+            for (uint i = 0; i < monitors.length; i++) {
+                found += first[i];
+            }
+        }
+        return found;
+    }
+
     private void forget_source () {
         clear_source ();
         ready = false;
@@ -186,12 +200,11 @@ public class SpiceDisplay : GuestView {
         int x = 0, y = 0;
         int width = primary.width, height = primary.height;
         var found = monitor_id <= 0;
-        var monitors = display.monitors;
-        if (monitors != null && monitors.length > 0) {
+        var monitors = monitors_of (display);
+        if (monitors.length > 0) {
             found = false;
-            for (uint i = 0; i < monitors.length; i++) {
-                var monitor = monitors.index (i);
-                if (monitor != null && monitor.id == monitor_id && monitor.width > 0 && monitor.height > 0) {
+            foreach (var monitor in monitors) {
+                if (monitor.id == monitor_id && monitor.width > 0 && monitor.height > 0) {
                     x = (int) monitor.x;
                     y = (int) monitor.y;
                     width = (int) monitor.width;

@@ -178,6 +178,7 @@ ui_sources = files(
   'src/ui/theme_platform.c',
   'src/ui/input_platform.c',
   'src/ui/widgets.vala',
+  'src/ui/guest_picture.vala',
   'src/ui/guest_view.vala',
   'src/ui/theme.vala',
   'src/ui/icons.vala',

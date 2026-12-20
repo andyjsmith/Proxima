@@ -86,6 +86,8 @@ public class RfbClient : Object {
 
     public signal void resized (int width, int height);
     public signal void damaged (int x, int y, int width, int height);
+    /* Everything one update from the server brought is in: a whole frame. */
+    public signal void updated ();
     public signal void status (string text);
     /* Something went wrong while the client was meant to be running. */
     public signal void failed (string reason);
@@ -425,6 +427,8 @@ public class RfbClient : Object {
             }
             damaged (x, y, w, h);
         }
+
+        updated ();
 
         // RFB is strictly request/response: a missed request stalls the
         // console, so the next one goes out as soon as this one is in.

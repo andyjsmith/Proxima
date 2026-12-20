@@ -1,9 +1,9 @@
 /* A VNC console over Proxmox's websocket proxy.
  *
  * The RFB client (console/rfb.vala) decodes into a 32bpp framebuffer on its
- * own thread; this copies that memory into a texture for each frame drawn,
- * under the client's framebuffer lock, so the picture and the pointer mapping
- * always read one geometry. */
+ * own thread; this copies what changed of it into textures for each frame
+ * drawn, under the client's framebuffer lock, so the picture and the pointer
+ * mapping always read one geometry. */
 
 namespace Proxima {
 
@@ -52,7 +52,15 @@ private class VncArea : Gtk.Widget {
 }
 
 public class VncConsole : ConsoleView {
+    /* The longest an update may take to come in before what there is of it is
+     * drawn: over a slow link, a screen filling in beats a still one. */
+    private const int64 LONGEST_UPDATE_US = 100000;
+
     private RfbClient? client;
+    // Guarded by the client's framebuffer lock.
+    private GuestPicture screen = new GuestPicture ();
+    // The RFB thread's alone: when the update coming in began.
+    private int64 update_since;
     private string url;
     private string[] headers;
     private string password;
@@ -64,7 +72,7 @@ public class VncConsole : ConsoleView {
     private uint8 button_mask;
     private int last_x;
     private int last_y;
-    private int pending_damage;
+    private int pending_redraw;
     private int64 last_sample = -1;
     private uint64 last_bytes;
     private uint64 last_frames;
@@ -189,7 +197,22 @@ public class VncConsole : ConsoleView {
             }
             var made = new RfbClient (stream, password, true, title);
             made.resized.connect ((w, h) => Idle.add (() => { on_resize (); return false; }));
-            made.damaged.connect (queue_damage);
+            made.damaged.connect ((x, y, w, h) => {
+                made.lock_framebuffer ();
+                screen.damaged (x, y, w, h);
+                made.unlock_framebuffer ();
+                var now = get_monotonic_time ();
+                if (update_since == 0) {
+                    update_since = now;
+                } else if (now - update_since > LONGEST_UPDATE_US) {
+                    update_since = now;
+                    queue_redraw ();
+                }
+            });
+            made.updated.connect (() => {
+                update_since = 0;
+                queue_redraw ();
+            });
             made.status.connect ((text) => Idle.add (() => { report (text); return false; }));
             made.failed.connect ((text) => Idle.add (() => { report ("error: " + text); return false; }));
             made.bell.connect (() => Idle.add (() => {
@@ -226,12 +249,12 @@ public class VncConsole : ConsoleView {
     }
 
     /* The RFB thread: coalesce into one redraw per frame. */
-    private void queue_damage (int x, int y, int width, int height) {
-        if (closed || !AtomicInt.compare_and_exchange (ref pending_damage, 0, 1)) {
+    private void queue_redraw () {
+        if (closed || !AtomicInt.compare_and_exchange (ref pending_redraw, 0, 1)) {
             return;
         }
         Idle.add (() => {
-            AtomicInt.set (ref pending_damage, 0);
+            AtomicInt.set (ref pending_redraw, 0);
             if (!closed) {
                 area.queue_draw ();
             }
@@ -278,8 +301,9 @@ public class VncConsole : ConsoleView {
             return;
         }
         scale = fit_scale (guest_w, guest_h) * console_scale / 100.0;
-        offset_x = double.max (0, (area.get_width () - guest_w * scale) / 2);
-        offset_y = double.max (0, (area.get_height () - guest_h * scale) / 2);
+        // Whole pixels, or a picture at its own size falls between them.
+        offset_x = Math.floor (double.max (0, (area.get_width () - guest_w * scale) / 2));
+        offset_y = Math.floor (double.max (0, (area.get_height () - guest_h * scale) / 2));
     }
 
     /* Ask for as much room as the picture needs, and no more. A request the
@@ -307,26 +331,31 @@ public class VncConsole : ConsoleView {
         if (closed || client == null) {
             return;
         }
-        var texture = picture ();
-        if (texture == null) {
+        double scale = 1, offset_x = 0, offset_y = 0;
+        client.lock_framebuffer ();
+        var width = client.width;
+        var height = client.height;
+        var usable = width > 0 && height > 0 && client.framebuffer.length >= width * height * 4;
+        if (usable) {
+            uint8* pixels = client.framebuffer;
+            if (!screen.shows (pixels, width, height)) {
+                screen.set_source (pixels, GuestPicture.FORMAT_XRGB, width * 4, 0, 0, width, height);
+            }
+            scale_factors (width, height, out scale, out offset_x, out offset_y);
+            // A display scaled by a fraction scales the picture too.
+            var density = area.get_native ().get_surface ().scale;
+            screen.refresh (scale == 1.0 && density == Math.floor (density));
+        }
+        client.unlock_framebuffer ();
+        if (!usable) {
             return;
         }
-        var width = texture.width;
-        var height = texture.height;
-        double scale, offset_x, offset_y;
-        scale_factors (width, height, out scale, out offset_x, out offset_y);
-        // Smoothed at non-integer scales, where NEAREST turns small text in
-        // the guest into noise.
-        var filter = scale == 1.0 ? Gsk.ScalingFilter.NEAREST
-                                  : (scale < 1.0 ? Gsk.ScalingFilter.TRILINEAR : Gsk.ScalingFilter.LINEAR);
         var offline = !is_connected || pending;
         if (offline) {
             // Stale or about to be: grey it so it does not read as live.
             GuestView.push_grey (snapshot);
         }
-        var bounds = Graphene.Rect ();
-        bounds.init ((float) offset_x, (float) offset_y, (float) (width * scale), (float) (height * scale));
-        snapshot.append_scaled_texture (texture, filter, bounds);
+        screen.draw (snapshot, offset_x, offset_y, width * scale, height * scale);
         if (offline) {
             snapshot.pop ();
         }
