@@ -34,8 +34,9 @@ uint8[] pixels (uint32[] colours) {
     return data;
 }
 
-/* Compressed with a sync flush, as a VNC server ends each rect. */
-uint8[] deflate (ZlibCompressor compressor, uint8[] data) {
+/* Compressed with a sync flush, as a VNC server ends each rect. Not called
+ * "deflate": on Linux that would replace the one GLib calls in zlib. */
+uint8[] zlib_flushed (ZlibCompressor compressor, uint8[] data) {
     var output = new ByteArray ();
     var buffer = new uint8[data.length * 2 + 1024];
     size_t taken = 0;
@@ -96,14 +97,14 @@ void test_a_session_from_handshake_to_pixels () {
     update.append (rect_header (2, 0, 2, 1, Rfb.ENC_COPY_RECT));
     update.append (u16 (0));
     update.append (u16 (0));
-    var bottom = deflate (compressor, pixels ({ 0x111111, 0x222222, 0x333333, 0x444444 }));
+    var bottom = zlib_flushed (compressor, pixels ({ 0x111111, 0x222222, 0x333333, 0x444444 }));
     update.append (rect_header (0, 1, 4, 1, Rfb.ENC_ZLIB));
     update.append (u32 (bottom.length));
     update.append (bottom);
 
     // Update two: the same zlib stream carries on. A decompressor made anew
     // per rect would fail here.
-    var again = deflate (compressor, pixels ({ 0xabcdef, 0x123456 }));
+    var again = zlib_flushed (compressor, pixels ({ 0xabcdef, 0x123456 }));
     update.append ({ Rfb.FRAMEBUFFER_UPDATE, 0 });
     update.append (u16 (2));
     update.append (rect_header (1, 1, 2, 1, Rfb.ENC_ZLIB));
