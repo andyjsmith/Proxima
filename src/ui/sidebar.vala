@@ -283,6 +283,10 @@ public class Sidebar : Gtk.Box {
     private void setup_dnd () {
         var rows = new Gdk.ContentFormats.for_gtype (tree_row_type ());
         view.enable_model_drag_source (Gdk.ModifierType.BUTTON1_MASK, rows, Gdk.DragAction.MOVE);
+        // GTK's own way of taking a drop, for nothing at all: it is also what
+        // makes the marker set_drag_dest_row () shows, and GTK crashes
+        // drawing one that was never made.
+        view.enable_model_drag_dest (new Gdk.ContentFormats (null), Gdk.DragAction.MOVE);
         var drop = new Gtk.DropTarget (tree_row_type (), Gdk.DragAction.MOVE);
         drop.accept.connect ((offer) => folder_view && offer.drag != null
                                         && offer.formats.contain_gtype (tree_row_type ()));
