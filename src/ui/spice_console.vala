@@ -41,7 +41,8 @@ public class SpiceConsole : ConsoleView {
     public UsbRedirection? usb;
     public Spice.Session? session;
 
-    private SpiceClipboard? clipboard;
+    // The clipboard, and on Linux the selection middle click pastes.
+    private SpiceClipboard[] clipboards = {};
     private Spice.Audio? audio;
     private JsonValue spice_params;
     private bool closed;
@@ -314,11 +315,17 @@ public class SpiceConsole : ConsoleView {
     // -- clipboard, audio, files, folder, smartcard ---------------------------
 
     private bool apply_clipboard () {
-        if (clipboard == null) {
-            return false;
+        foreach (var clipboard in clipboards) {
+            clipboard.enabled = options.share_clipboard;
         }
-        clipboard.enabled = options.share_clipboard;
-        return true;
+        return clipboards.length > 0;
+    }
+
+    private void drop_clipboards () {
+        foreach (var clipboard in clipboards) {
+            clipboard.detach ();
+        }
+        clipboards = {};
     }
 
     /* Immediate: the session only carries it. */
@@ -506,10 +513,11 @@ public class SpiceConsole : ConsoleView {
         } else if (channel is Spice.MainChannel) {
             main_channel = (Spice.MainChannel) channel;
             report ("main channel connected");
-            if (clipboard != null) {
-                clipboard.detach ();
-            }
-            clipboard = new SpiceClipboard (main_channel, get_clipboard ());
+            drop_clipboards ();
+            clipboards += new SpiceClipboard (main_channel, get_clipboard ());
+#if !WINDOWS && !DARWIN
+            clipboards += new SpiceClipboard (main_channel, get_primary_clipboard (), SpiceClipboard.PRIMARY);
+#endif
             apply_clipboard ();
             // spice-vdagent, which clipboard sharing and guest resize need.
             main_channel.notify["agent-connected"].connect (() => set_agent (main_channel.agent_connected));
@@ -1203,10 +1211,7 @@ public class SpiceConsole : ConsoleView {
         }
         give_back_heads ();
         closed = true;
-        if (clipboard != null) {
-            clipboard.detach ();
-            clipboard = null;
-        }
+        drop_clipboards ();
         if (display != null) {
             display.detach ();
         }
