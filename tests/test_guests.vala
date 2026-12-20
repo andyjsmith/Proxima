@@ -213,6 +213,33 @@ void test_storage_types () {
     assert (StorageTypes.prune_value ({}) == "");
 }
 
+void test_option_edits () {
+    // Showing the default is not asking for it to be deleted.
+    Options.Edit[] untouched = {
+        new Options.Edit ("memory", null, "512", "512"),
+        new Options.Edit ("tty", null, null, null),
+        new Options.Edit ("features", "nesting", null, null),
+    };
+    assert (Options.merged (untouched, "memory", "512") == "512");
+    assert (Options.merged (untouched, "memory", null) == null);
+    assert (Options.merged (untouched, "tty", "2") == "2");
+    assert (Options.merged (untouched, "features", "nesting=0, keyctl=1") == "nesting=0, keyctl=1");
+
+    Options.Edit[] edited = {
+        new Options.Edit ("memory", null, "1024", "512"),
+        new Options.Edit ("cores", null, "2", null),
+        new Options.Edit ("features", "nesting", "1", null),
+        new Options.Edit ("features", "fuse", null, "1"),
+        new Options.Edit ("startup", "order", "3", null),
+        new Options.Edit ("cpu", "cputype", "host", "max"),
+    };
+    assert (Options.merged (edited, "memory", "1024") == "512");
+    assert (Options.merged (edited, "cores", "2") == null);
+    assert (Options.merged (edited, "features", "nesting=1,keyctl=1") == "keyctl=1,fuse=1");
+    assert (Options.merged (edited, "startup", "order=3") == null);
+    assert (Options.merged (edited, "cpu", "host,flags=+aes") == "max,flags=+aes");
+}
+
 int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/guests/sizes", test_sizes_read_and_write_as_proxmox_does);
@@ -224,5 +251,6 @@ int main (string[] args) {
     Test.add_func ("/guests/ct-form", test_ct_form);
     Test.add_func ("/guests/validation", test_validation);
     Test.add_func ("/guests/storage-types", test_storage_types);
+    Test.add_func ("/guests/option-edits", test_option_edits);
     return Test.run ();
 }

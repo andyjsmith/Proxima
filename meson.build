@@ -66,6 +66,7 @@ core_sources = files(
   'src/api/notes.vala',
   'src/api/devices.vala',
   'src/api/guests.vala',
+  'src/api/options.vala',
   'src/core/update.vala',
   'src/console/stream.vala',
   'src/console/websocket.vala',

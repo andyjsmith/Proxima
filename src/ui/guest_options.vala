@@ -15,10 +15,21 @@ namespace OptionFields {
         public string key;
         public string? sub;
         public Gtk.Widget widget;
+        private string? before;
 
         /* What to write, or null for "not set". */
         public abstract string? read ();
-        public abstract void load (string? current);
+        protected abstract void load (string? current);
+
+        /* Show what the config holds, and remember how that reads back. */
+        public void fill (string? current) {
+            load (current);
+            before = read ();
+        }
+
+        public Options.Edit edit () {
+            return new Options.Edit (key, sub, before, read ());
+        }
     }
 
     public class Text : Field {
@@ -35,7 +46,7 @@ namespace OptionFields {
             var text = entry.text.strip ();
             return text != "" ? text : null;
         }
-        public override void load (string? current) {
+        protected override void load (string? current) {
             entry.text = current ?? "";
         }
         public Gtk.Entry get_entry () {
@@ -46,6 +57,7 @@ namespace OptionFields {
     public class Number : Field {
         private Gtk.SpinButton spin;
         private double empty;
+        private bool always = false;
         public Number (string key, string? sub, double min, double max, double step, double empty, int digits = 0) {
             this.key = key;
             this.sub = sub;
@@ -58,13 +70,19 @@ namespace OptionFields {
             Forms.memory (spin);
             return this;
         }
+        /* For an option Proxmox will not delete: the default is written
+         * out like any other number. */
+        public Number required () {
+            always = true;
+            return this;
+        }
         public override string? read () {
-            if (spin.value == empty) {
+            if (!always && spin.value == empty) {
                 return null;
             }
             return spin.digits > 0 ? "%g".printf (spin.value) : "%lld".printf ((int64) spin.value);
         }
-        public override void load (string? current) {
+        protected override void load (string? current) {
             spin.value = current != null && current != "" ? double.parse (current) : empty;
         }
     }
@@ -85,7 +103,7 @@ namespace OptionFields {
             }
             return check.active ? "1" : "0";
         }
-        public override void load (string? current) {
+        protected override void load (string? current) {
             check.active = current == null || current == "" ? default_on : current != "0";
         }
     }
@@ -102,7 +120,7 @@ namespace OptionFields {
             var id = combo.active_id ?? "";
             return id != "" ? id : null;
         }
-        public override void load (string? current) {
+        protected override void load (string? current) {
             var value = current ?? "";
             combo.active_id = value;
             if (combo.active_id == null && value != "") {
@@ -113,67 +131,6 @@ namespace OptionFields {
                 combo.active = 0;
             }
         }
-    }
-
-    /* A property string's main value may be written bare ("host,flags=")
-     * or by name ("cputype=host"); whichever it was stays. */
-    public string? get_sub (string? text, string sub) {
-        var pairs = Devices.parse_pairs (text);
-        var named = Devices.get_pair (pairs, sub);
-        if (named == null && sub == "cputype") {
-            foreach (var pair in pairs) {
-                if (pair.key == null) {
-                    return pair.value;
-                }
-            }
-        }
-        return named;
-    }
-
-    private Devices.Pair[] set_sub (Devices.Pair[] pairs, string sub, string? value) {
-        if (sub == "cputype") {
-            Devices.Pair[] result = {};
-            var done = false;
-            foreach (var pair in pairs) {
-                if (pair.key == null) {
-                    if (value != null && !done) {
-                        result += new Devices.Pair (null, value);
-                        done = true;
-                    }
-                    continue;
-                }
-                result += pair;
-            }
-            if (done) {
-                return Devices.set_pair (result, sub, null);
-            }
-            return Devices.set_pair (result, sub, value);
-        }
-        return Devices.set_pair (pairs, sub, value);
-    }
-
-    /* The value of 'key' after the fields that write into it have had their
-     * say, or null to delete it. */
-    public string? merged (Field[] fields, string key, string? original) {
-        string? plain = original;
-        var pairs = Devices.parse_pairs (original);
-        var has_sub = false;
-        foreach (var field in fields) {
-            if (field.key != key) {
-                continue;
-            }
-            if (field.sub == null) {
-                plain = field.read ();
-            } else {
-                has_sub = true;
-                pairs = set_sub (pairs, field.sub, field.read ());
-            }
-        }
-        if (!has_sub) {
-            return plain;
-        }
-        var text = Devices.render_pairs (pairs);
-        return text != "" ? text : null;
     }
 }
 
@@ -211,9 +168,9 @@ public class GuestOptionsDialog : Gtk.Dialog {
         foreach (var field in fields) {
             var current = config.has (field.key) ? config.get (field.key).as_string () : null;
             if (field.sub != null) {
-                current = OptionFields.get_sub (current, field.sub);
+                current = Options.get_sub (current, field.sub);
             }
-            field.load (current);
+            field.fill (current);
         }
         message = new Gtk.Label (null);
         message.xalign = 0;
@@ -341,8 +298,8 @@ public class GuestOptionsDialog : Gtk.Dialog {
                                   "0 for no limit");
         field<OptionFields.Number> (grid, "CPU units", new OptionFields.Number ("cpuunits", null, 0, 500000, 1, 0),
                                   "Relative weight; 0 to leave it at the default");
-        field<OptionFields.Number> (grid, "Memory (MiB)", new OptionFields.Number ("memory", null, 16, 4194304, 64, 512).memory ());
-        field<OptionFields.Number> (grid, "Swap (MiB)", new OptionFields.Number ("swap", null, 0, 4194304, 64, 512).memory ());
+        field<OptionFields.Number> (grid, "Memory (MiB)", new OptionFields.Number ("memory", null, 16, 4194304, 64, 512).memory ().required ());
+        field<OptionFields.Number> (grid, "Swap (MiB)", new OptionFields.Number ("swap", null, 0, 4194304, 64, 512).memory ().required ());
         grid.add_note ("Containers take memory and CPU changes at once, even while running. Disks and mount "
                        + "points are under Hardware.");
         return grid;
@@ -496,7 +453,9 @@ public class GuestOptionsDialog : Gtk.Dialog {
         string[] gone = {};
         var keys = new GenericSet<string> (str_hash, str_equal);
         string[] ordered = {};
+        Options.Edit[] edits = {};
         foreach (var field in fields) {
+            edits += field.edit ();
             if (!keys.contains (field.key)) {
                 keys.add (field.key);
                 ordered += field.key;
@@ -504,7 +463,7 @@ public class GuestOptionsDialog : Gtk.Dialog {
         }
         foreach (var key in ordered) {
             var original = config.has (key) ? config.get (key).as_string () : null;
-            var value = OptionFields.merged (fields, key, original);
+            var value = Options.merged (edits, key, original);
             if (value == original || (value == null && original == "")) {
                 continue;
             }
