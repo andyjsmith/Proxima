@@ -42,7 +42,8 @@ if is_windows
   add_project_arguments('--define=WINDOWS', language: 'vala')
 endif
 
-platform_deps = []
+# The maths library is separate on Linux, and the core rounds sizes.
+platform_deps = [cc.find_library('m', required: false)]
 if is_windows
   # DPAPI, for saved passwords. Part of Windows itself.
   platform_deps += cc.find_library('crypt32')
@@ -95,7 +96,7 @@ gnome = import('gnome')
 pangocairo = dependency('pangocairo')
 cairo = dependency('cairo')
 
-ui_deps = [gtk, pangocairo, cairo, cc.find_library('m', required: false)]
+ui_deps = [gtk, pangocairo, cairo]
 ui_vala_args = ['--pkg', 'platform']
 
 # SPICE, the console every VM with a QXL or VirtIO-GPU display opens on.
