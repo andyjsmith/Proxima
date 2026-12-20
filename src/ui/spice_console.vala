@@ -285,7 +285,12 @@ public class SpiceConsole : ConsoleView {
         if (value == 0 || display_channel == null) {
             return false;
         }
-        display_channel.display_channel_change_preferred_video_codec_type (value);
+        try {
+            display_channel.display_channel_change_preferred_video_codec_types ({ value });
+        } catch (Error e) {
+            warning ("could not ask for codec %s: %s", SpiceChoices.CODEC_LABELS[index], e.message);
+            return false;
+        }
         report ("codec %s".printf (SpiceChoices.CODEC_LABELS[index]));
         return true;
     }

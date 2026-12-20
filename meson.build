@@ -36,6 +36,7 @@ add_project_arguments(
 add_project_arguments(
   '--vapidir', meson.current_source_dir() / 'src' / 'vapi',
   '--pkg', 'build-config',
+  '--pkg', 'threads',
   language: 'vala',
 )
 if is_windows
@@ -104,7 +105,7 @@ ui_vala_args = ['--pkg', 'platform', '--pkg', 'input_platform']
 # SPICE, the console every VM with a QXL or VirtIO-GPU display opens on: the
 # half of spice-gtk that has no GTK in it. Optional only so a machine without
 # it can still build the rest: VMs then open on VNC.
-spice = dependency('spice-client-glib-2.0', version: '>= 0.37', required: false)
+spice = dependency('spice-client-glib-2.0', version: '>= 0.38', required: false)
 if not spice.found() and not get_option('spice').disabled()
   # MSYS2's spice-client-glib-2.0.pc lists gobject-introspection-1.0 in
   # Requires.private, a file only the introspection *devel* package installs,
@@ -219,6 +220,9 @@ ui_resources = gnome.compile_resources(
 ui_sources = files(
   'src/ui/theme_platform.c',
   'src/ui/widgets.vala',
+  'src/ui/dialog.vala',
+  'src/ui/choice.vala',
+  'src/ui/table.vala',
   'src/ui/guest_picture.vala',
   'src/ui/guest_view.vala',
   'src/ui/theme.vala',
@@ -226,6 +230,7 @@ ui_sources = files(
   'src/ui/indicators.vala',
   'src/ui/actions.vala',
   'src/ui/toolbar.vala',
+  'src/ui/sidebar_row.vala',
   'src/ui/sidebar.vala',
   'src/ui/login_dialog.vala',
   'src/ui/console_base.vala',

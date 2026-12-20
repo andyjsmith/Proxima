@@ -87,6 +87,9 @@ public class FormGrid : Gtk.Grid {
         label.xalign = 0;
         label.wrap = true;
         label.max_width_chars = 60;
+        // As narrow as it gets: GTK works out how tall a window must be from
+        // its narrowest, and a window opens shorter than that otherwise.
+        label.width_chars = int.min (text.char_count (), 60);
         label.add_css_class ("dim-label");
         attach (label, 0, row++, 2, 1);
         return label;
@@ -120,8 +123,8 @@ namespace Forms {
         return widget;
     }
 
-    public Gtk.ComboBoxText choices (string[,] pairs, string? active = null) {
-        var combo = new Gtk.ComboBoxText ();
+    public Ui.Choice choices (string[,] pairs, string? active = null) {
+        var combo = new Ui.Choice ();
         for (int i = 0; i < pairs.length[0]; i++) {
             combo.append (pairs[i, 0], pairs[i, 1]);
         }
@@ -244,7 +247,7 @@ public class Busy : Gtk.Box {
 }
 
 /* Online nodes of one connection. */
-public class NodePicker : Ui.TextCombo {
+public class NodePicker : Ui.Choice {
     private ProxmoxApi api;
 
     public NodePicker (ProxmoxApi api, string initial) {
@@ -277,7 +280,7 @@ public class NodePicker : Ui.TextCombo {
             var current = active_id;
             var chosen = current != null && current in names ? current : names[0];
             // Pickers that follow this one ignore the moment with no node.
-            if (current == chosen && names.length == get_model ().iter_n_children (null)) {
+            if (current == chosen && names.length == count) {
                 return;
             }
             remove_all ();
@@ -290,7 +293,7 @@ public class NodePicker : Ui.TextCombo {
 }
 
 /* Storages on a node that hold one kind of content, with their free space. */
-public class StoragePicker : Ui.TextCombo {
+public class StoragePicker : Ui.Choice {
     private ProxmoxApi api;
     private string content;
     private bool allow_none;
@@ -395,81 +398,33 @@ public class StoragePicker : Ui.TextCombo {
     }
 }
 
-/* The volumes of one content type on one storage (ISOs, templates), with
- * type-to-filter: what is typed narrows the list to names containing it. */
-public class VolumePicker : Ui.TextCombo {
+/* The volumes of one content type on one storage (ISOs, templates). A long
+ * list can be searched for names containing what is typed. */
+public class VolumePicker : Ui.Choice {
     private ProxmoxApi api;
     private string content;
-    private HashTable<string, string> by_name = new HashTable<string, string> (str_hash, str_equal);
     private int generation = 0;
 
     public VolumePicker (ProxmoxApi api, string content) {
-        Object (has_entry: true);
         this.api = api;
         this.content = content;
-        var entry = (Gtk.Entry) get_child ();
-        entry.placeholder_text = "Type to search";
-        var completion = new Gtk.EntryCompletion ();
-        completion.model = get_model ();
-        completion.text_column = 0;
-        completion.minimum_key_length = 1;
-        completion.popup_completion = true;
-        completion.inline_completion = false;
-        completion.set_match_func ((comp, key, iter) => {
-            string? text;
-            comp.model.get (iter, 0, out text);
-            return text != null && text.down ().contains (key.down ());
-        });
-        completion.match_selected.connect ((comp, model, iter) => {
-            string? text;
-            model.get (iter, 0, out text);
-            entry.text = text ?? "";
-            changed ();
-            return true;
-        });
-        entry.completion = completion;
-        // Typing has to reach whoever follows the picker. The combo box writes
-        // the entry itself when a row is chosen, inside its own "changed".
-        entry.changed.connect (() => {
-            if (!relaying) {
-                relaying = true;
-                changed ();
-                relaying = false;
-            }
-        });
     }
 
-    private bool relaying = false;
-
-    /* The chosen volume's ID, or "" if what is typed names none. */
-    public string volume {
-        owned get {
-            if (active_id != null) {
-                return active_id;
-            }
-            var text = ((Gtk.Entry) get_child ()).text.strip ();
-            return by_name.lookup (text) ?? "";
-        }
-    }
+    /* The chosen volume's ID, or "". */
+    public string volume { owned get { return active_id ?? ""; } }
 
     public void load (string node, string storage, string? prefer = null) {
         var mine = ++generation;
-        remove_all ();
-        by_name.remove_all ();
-        var entry = (Gtk.Entry) get_child ();
         if (node == "" || storage == "") {
-            entry.text = "";
+            remove_all ();
             return;
         }
-        entry.text = "";
-        entry.placeholder_text = "Loading...";
+        stand_in ("Loading...");
         JsonValue[] rows = {};
         Background.run ("volumes", () => { rows = api.storage_content (node, storage, content); }, (problem) => {
             if (!Alive.check (this) || mine != generation) {
                 return;
             }
-            entry.placeholder_text = problem != null ? problem : (rows.length == 0 ? "Nothing here" : "Type to search");
-            remove_all ();
             string[] ids = {};
             foreach (var row in rows) {
                 var volid = row.get_str ("volid");
@@ -477,15 +432,17 @@ public class VolumePicker : Ui.TextCombo {
                     ids += volid;
                 }
             }
+            if (problem != null || ids.length == 0) {
+                stand_in (problem ?? "Nothing here");
+                return;
+            }
             Forms.sort (ids);
             foreach (var id in ids) {
-                var name = GuestConfig.volume_name (id);
-                append (id, name);
-                by_name.insert (name, id);
+                append (id, GuestConfig.volume_name (id));
             }
             if (prefer != null && prefer in ids) {
                 active_id = prefer;
-            } else if (ids.length > 0) {
+            } else {
                 active = 0;
             }
         });
@@ -494,30 +451,13 @@ public class VolumePicker : Ui.TextCombo {
 
 /* Bridges and SDN vnets on a node, shown with their comments as the web
  * UI does: "vmbr1   HAZARD". */
-public class BridgePicker : Gtk.ComboBox {
+public class BridgePicker : Ui.Choice {
     private ProxmoxApi api;
-    private Gtk.ListStore store;     // name, comment, active text
     private string wanted = "vmbr0";
     private int generation = 0;
 
     public BridgePicker (ProxmoxApi api) {
         this.api = api;
-        store = new Gtk.ListStore (3, typeof (string), typeof (string), typeof (string));
-        model = store;
-        id_column = 0;
-        var name = new Gtk.CellRendererText ();
-        pack_start (name, false);
-        add_attribute (name, "text", 0);
-        var comment = new Gtk.CellRendererText ();
-        comment.foreground = "#888888";
-        comment.ellipsize = Pango.EllipsizeMode.END;
-        comment.xpad = 12;
-        pack_start (comment, true);
-        add_attribute (comment, "text", 1);
-        var state = new Gtk.CellRendererText ();
-        state.foreground = "#888888";
-        pack_end (state, false);
-        add_attribute (state, "text", 2);
         changed.connect (() => {
             if (active_id != null) {
                 wanted = active_id;
@@ -530,11 +470,9 @@ public class BridgePicker : Gtk.ComboBox {
         set {
             wanted = value;
             active_id = value;
-            if (active_id == null && value != "") {
+            if (active_id != value && value != "") {
                 // Not (yet) listed: keep it choosable rather than lose it.
-                Gtk.TreeIter iter;
-                store.append (out iter);
-                store.set (iter, 0, value, 1, "", 2, "");
+                append (value, value);
                 active_id = value;
             }
         }
@@ -551,15 +489,13 @@ public class BridgePicker : Gtk.ComboBox {
                 return;
             }
             var keep = wanted;
-            store.clear ();
+            remove_all ();
             string[] names = {};
             foreach (var row in rows) {
                 var name = row.get_str ("iface");
                 names += name;
                 var active = row.get ("active") == null || row.get ("active").truthy ();
-                Gtk.TreeIter iter;
-                store.append (out iter);
-                store.set (iter, 0, name, 1, row.get_str ("comments").strip (), 2, active ? "" : "inactive");
+                append (name, name, row.get_str ("comments").strip (), active ? "" : "inactive");
             }
             if (keep in names) {
                 active_id = keep;
@@ -574,7 +510,7 @@ public class BridgePicker : Gtk.ComboBox {
  * the top, Back and Next along the bottom, and Finish on the last page.
  * A page can only be left forward once it is valid; any page already
  * reached can be returned to by its tab. */
-public abstract class Wizard : Gtk.Dialog {
+public abstract class Wizard : Ui.Dialog {
     protected Gtk.Stack stack;
     protected Gtk.Label message;
     private Gtk.Box tab_box;
@@ -603,14 +539,14 @@ public abstract class Wizard : Gtk.Dialog {
         message.wrap = true;
         message.hexpand = true;
         var cancel = new Gtk.Button.with_label ("Cancel");
-        cancel.clicked.connect (() => response (Gtk.ResponseType.CANCEL));
+        cancel.clicked.connect (() => response (Ui.Answer.CANCEL));
         back_button = new Gtk.Button.with_label ("Back");
         back_button.clicked.connect (() => go (current - 1));
         next_button = new Gtk.Button.with_label ("Next");
         next_button.add_css_class ("suggested-action");
         next_button.clicked.connect (() => {
             if (current == names.length - 1) {
-                response (Gtk.ResponseType.OK);
+                response (Ui.Answer.OK);
             } else {
                 go (current + 1);
             }

@@ -4,19 +4,19 @@
 namespace Proxima {
 
 /* Back a guest up now, as the web UI's "Backup now". */
-public class BackupDialog : Gtk.Dialog {
+public class BackupDialog : Ui.Dialog {
     private StoragePicker storage;
-    private Gtk.ComboBoxText mode_combo;
-    private Gtk.ComboBoxText compress_combo;
+    private Ui.Choice mode_combo;
+    private Ui.Choice compress_combo;
     private Gtk.Entry notes_entry;
     private Gtk.CheckButton protect_check;
     private Gtk.CheckButton prune_check;
 
     public BackupDialog (Gtk.Window parent, ProxmoxApi api, Guest guest) {
-        Object (title: "Back Up %s".printf (guest.label), transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Back Up %s".printf (guest.label), transient_for: parent, modal: true);
         set_default_size (460, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button ("Back Up", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button ("Back Up", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         storage = new StoragePicker (api, "backup");
@@ -53,7 +53,7 @@ public class BackupDialog : Gtk.Dialog {
 }
 
 /* Restore a backup: over the guest it came from, or as a new one. */
-public class RestoreDialog : Gtk.Dialog {
+public class RestoreDialog : Ui.Dialog {
     private string kind;
     private Gtk.Entry vmid_entry;
     private StoragePicker storage;
@@ -66,14 +66,13 @@ public class RestoreDialog : Gtk.Dialog {
 
     public RestoreDialog (Gtk.Window parent, ProxmoxApi api, string node, string volid, int64 original,
                           HashTable<string, Guest> existing) {
-        Object (title: "Restore %s".printf (GuestConfig.volume_name (volid)), transient_for: parent, modal: true,
-                use_header_bar: 0);
+        Object (title: "Restore %s".printf (GuestConfig.volume_name (volid)), transient_for: parent, modal: true);
         this.kind = GuestConfig.backup_kind (volid);
         this.original = original;
         this.existing = existing;
         set_default_size (480, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok = add_button ("Restore", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok = add_button ("Restore", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         grid.add_row ("Backup", new Gtk.Label (GuestConfig.volume_name (volid)) { xalign = 0, selectable = true,
@@ -154,38 +153,29 @@ public class RestoreDialog : Gtk.Dialog {
 }
 
 /* One guest's backups, across every backup storage its node sees. */
-public class GuestBackupsDialog : Gtk.Dialog {
+public class GuestBackupsDialog : Ui.Dialog {
     private Busy busy;
     private MainWindow main;
     private ProxmoxApi api;
     private Guest guest;
-    private Gtk.ListStore store;   // volid, storage, date, size, notes, ctime
-    private Gtk.TreeView view;
+    private Ui.Table table = new Ui.Table ();   // storage, date, size, notes, and the volume ID
     private Gtk.Label status;
 
     public GuestBackupsDialog (MainWindow main, ProxmoxApi api, Guest guest) {
-        Object (title: "Backups - %s".printf (guest.label), transient_for: main, modal: true, use_header_bar: 0);
+        Object (title: "Backups - %s".printf (guest.label), transient_for: main, modal: true);
         this.main = main;
         this.api = api;
         this.guest = guest;
         set_default_size (780, 420);
-        add_button ("Close", Gtk.ResponseType.CLOSE);
+        add_button ("Close", Ui.Answer.CLOSE);
 
-        store = new Gtk.ListStore (6, typeof (string), typeof (string), typeof (string), typeof (string),
-                                   typeof (string), typeof (int64));
-        view = new Gtk.TreeView.with_model (store);
-        string[] titles = { "", "Storage", "Date", "Size", "Notes" };
-        for (int i = 1; i < titles.length; i++) {
-            var renderer = new Gtk.CellRendererText ();
-            renderer.ellipsize = Pango.EllipsizeMode.END;
-            var column = new Gtk.TreeViewColumn.with_attributes (titles[i], renderer, "text", i);
-            column.resizable = true;
-            column.expand = i == 4;
-            column.sort_column_id = i == 2 ? 5 : i;
-            view.append_column (column);
-        }
-        view.tooltip_column = 0;
-        view.row_activated.connect (() => restore ());
+        table.sortable = true;
+        table.add_text ("Storage", 0);
+        var dates = table.add_text ("Date", 1);
+        table.add_text ("Size", 2, false, true);
+        table.add_text ("Notes", 3, true);
+        table.sort_by (dates, true);
+        table.activated.connect (() => restore ());
 
         var backup = new Gtk.Button.with_label ("Back Up Now...");
         backup.clicked.connect (() => {
@@ -203,13 +193,10 @@ public class GuestBackupsDialog : Gtk.Dialog {
 
         status = new Gtk.Label (null);
         status.xalign = 0;
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
-        scroll.child = view;
         var box = get_content_area ();
         box.spacing = 6;
         Ui.border (box, 8);
-        busy = new Busy (scroll);
+        busy = new Busy (table.scrolled ());
         Ui.pack (box, busy, true);
         Ui.pack (box, actions);
         Ui.pack (box, status);
@@ -235,7 +222,7 @@ public class GuestBackupsDialog : Gtk.Dialog {
                 }
             }
         }, (problem) => {
-            store.clear ();
+            table.clear ();
             if (problem != null) {
                 Forms.say (status, problem);
                 return;
@@ -245,17 +232,18 @@ public class GuestBackupsDialog : Gtk.Dialog {
                 if (row.get_int ("vmid") != guest.vmid) {
                     continue;
                 }
-                Gtk.TreeIter iter;
-                store.append (out iter);
                 var notes = row.get_str ("notes").split ("\n")[0];
                 if (row.get ("protected") != null && row.get ("protected").truthy ()) {
                     notes = "[protected] " + notes;
                 }
-                store.set (iter, 0, row.get_str ("volid"), 1, origins[i], 2, Dialogs.timestamp (row.get_int ("ctime")),
-                           3, GuestConfig.human_size (row.get_int ("size")), 4, notes, 5, row.get_int ("ctime"));
+                var shown = new Ui.Row ({ origins[i], Dialogs.timestamp (row.get_int ("ctime")),
+                                          GuestConfig.human_size (row.get_int ("size")), notes,
+                                          row.get_str ("volid") });
+                shown.tip = row.get_str ("volid");
+                shown.number = row.get_int ("size");
+                table.append (shown);
             }
-            store.set_sort_column_id (5, Gtk.SortType.DESCENDING);
-            var count = store.iter_n_children (null);
+            var count = table.count;
             status.label = count == 0 ? "No backups of %s.".printf (guest.label)
                                       : "%d backup%s".printf (count, count == 1 ? "" : "s");
         });
@@ -264,12 +252,12 @@ public class GuestBackupsDialog : Gtk.Dialog {
     private bool selected (out string volid, out string storage) {
         volid = "";
         storage = "";
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!view.get_selection ().get_selected (out model, out iter)) {
+        var row = table.selected ();
+        if (row == null) {
             return false;
         }
-        model.get (iter, 0, out volid, 1, out storage);
+        volid = row.cell (4);
+        storage = row.cell (0);
         return true;
     }
 
@@ -301,9 +289,9 @@ public class GuestBackupsDialog : Gtk.Dialog {
 }
 
 /* Move a guest to another node in the cluster. */
-public class MigrateDialog : Gtk.Dialog {
+public class MigrateDialog : Ui.Dialog {
     private Guest guest;
-    private Gtk.ComboBoxText target_combo;
+    private Ui.Choice target_combo;
     private Gtk.CheckButton live_check;
     private StoragePicker storage;
     private Gtk.Label message;
@@ -312,17 +300,17 @@ public class MigrateDialog : Gtk.Dialog {
     private ProxmoxApi api;
 
     public MigrateDialog (Gtk.Window parent, ProxmoxApi api, Guest guest) {
-        Object (title: "Migrate %s".printf (guest.label), transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Migrate %s".printf (guest.label), transient_for: parent, modal: true);
         this.api = api;
         this.guest = guest;
         set_default_size (480, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok = add_button ("Migrate", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok = add_button ("Migrate", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         ok.sensitive = false;
         var grid = new FormGrid ();
         grid.add_row ("From", new Gtk.Label (guest.node) { xalign = 0 });
-        target_combo = new Gtk.ComboBoxText ();
+        target_combo = new Ui.Choice ();
         target_combo.changed.connect (on_target);
         grid.add_row ("To node", target_combo);
         live_check = new Gtk.CheckButton.with_label (guest.is_container ? "Restart mode (stop, move, start)"

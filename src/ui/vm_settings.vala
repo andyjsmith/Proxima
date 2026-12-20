@@ -8,7 +8,7 @@
 
 namespace Proxima {
 
-public class VMSettingsDialog : Gtk.Dialog {
+public class VMSettingsDialog : Ui.Dialog {
     public const int RESPONSE_APPLY = 1;
     public const int VGA_MEMORY_MIN = 4;
     public const int VGA_MEMORY_MAX = 512;
@@ -70,7 +70,7 @@ public class VMSettingsDialog : Gtk.Dialog {
         public string slot;
         public Devices.Pair[] pairs;
         public bool is_new;
-        public Gtk.ComboBoxText? bridge_widget;
+        public Ui.EntryChoice? bridge_widget;
         public Gtk.Entry? mtu_widget;
 
         public NetEntry (string slot, Devices.Pair[] pairs, bool is_new) {
@@ -116,22 +116,22 @@ public class VMSettingsDialog : Gtk.Dialog {
     private Gtk.CheckButton? freeze;
 
     private Devices.Pair[] vga_pairs;
-    private Gtk.ComboBoxText vga_combo;
+    private Ui.Choice vga_combo;
     private Gtk.Entry vga_memory;
     private Gtk.Box net_box;
     private Ui.FolderButton folder_button;
     private Gtk.CheckButton folder_ro;
 
     public VMSettingsDialog (Gtk.Window? parent, ProxmoxApi api, Guest guest, JsonValue? local = null) {
-        Object (title: "Settings - %s".printf (guest.label), transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Settings - %s".printf (guest.label), transient_for: parent, modal: true);
         this.api = api;
         this.guest = guest;
         set_default_size (700, 680);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
+        add_button ("Cancel", Ui.Answer.CANCEL);
         apply_button = add_button ("Apply", RESPONSE_APPLY);
-        save_button = add_button ("Save", Gtk.ResponseType.OK);
+        save_button = add_button ("Save", Ui.Answer.OK);
         save_button.add_css_class ("suggested-action");
-        set_default_response (Gtk.ResponseType.OK);
+        set_default_response (Ui.Answer.OK);
 
         saved = copy_table (guest.settings);
         if (!guest.settings_loaded || saved.size () == 0) {
@@ -330,7 +330,7 @@ public class VMSettingsDialog : Gtk.Dialog {
         vga_pairs = Devices.parse_pairs (cfg ("vga"));
         Devices.Pair[] rest;
         var current = vga_type (vga_pairs, out rest);
-        vga_combo = new Gtk.ComboBoxText ();
+        vga_combo = new Ui.Choice ();
         foreach (var choice in VGA_CHOICES) {
             vga_combo.append (choice.key, choice.label);
         }
@@ -508,7 +508,7 @@ public class VMSettingsDialog : Gtk.Dialog {
         name.width_chars = 5;
         Ui.pack (box, name);
 
-        var model_combo = new Gtk.ComboBoxText ();
+        var model_combo = new Ui.Choice ();
         var known = false;
         foreach (var choice in NIC_MODEL_CHOICES) {
             model_combo.append (choice.key, choice.key);
@@ -547,12 +547,13 @@ public class VMSettingsDialog : Gtk.Dialog {
         Ui.pack (box, model_combo);
 
         // Editable: a bridge the node did not list must still be usable.
-        var bridge = new Gtk.ComboBoxText.with_entry ();
-        var bridge_entry = (Gtk.Entry) bridge.get_child ();
+        var bridge = new Ui.EntryChoice ();
+        var bridge_entry = bridge.entry;
         bridge_entry.width_chars = 9;
         // Filled here too, so a row built after the lookup is not born with
         // an empty (and so insensitive-looking) dropdown.
-        fill_bridges (bridge, Devices.get_pair (entry.pairs, "bridge", "") ?? "");
+        fill_bridges (bridge);
+        bridge_entry.text = Devices.get_pair (entry.pairs, "bridge", "") ?? "";
         bridge_entry.changed.connect (() => {
             if (loading) {
                 return;
@@ -779,16 +780,11 @@ public class VMSettingsDialog : Gtk.Dialog {
         });
     }
 
-    /* remove_all() clears the entry too, so the current value goes back. */
-    private void fill_bridges (Gtk.ComboBoxText widget, string current) {
-        var was_loading = loading;
-        loading = true;
+    private void fill_bridges (Ui.EntryChoice widget) {
         widget.remove_all ();
         foreach (var name in bridges) {
-            widget.append_text (name);
+            widget.append (name, name);
         }
-        ((Gtk.Entry) widget.get_child ()).text = current;
-        loading = was_loading;
     }
 
     private void apply_bridges (string[] names) {
@@ -798,7 +794,7 @@ public class VMSettingsDialog : Gtk.Dialog {
         bridges = names;
         foreach (var entry in nets.data) {
             if (entry.bridge_widget != null) {
-                fill_bridges (entry.bridge_widget, ((Gtk.Entry) entry.bridge_widget.get_child ()).text);
+                fill_bridges (entry.bridge_widget);
             }
         }
     }
@@ -1059,7 +1055,7 @@ public class VMSettingsDialog : Gtk.Dialog {
                         string? tooltip = null, bool sensitive = true, bool local = false) {
         grid.attach (Dialogs.key_label (label), 0, row, 1, 1);
         var current = local ? local_values.get_str (name) : (values.lookup (name) ?? "");
-        var widget = new Gtk.ComboBoxText ();
+        var widget = new Ui.Choice ();
         foreach (var choice in choices) {
             widget.append (choice.key, choice.label);
         }
@@ -1122,7 +1118,7 @@ public class VMSettingsDialog : Gtk.Dialog {
             }
             return;
         }
-        if (response_id == Gtk.ResponseType.OK) {
+        if (response_id == Ui.Answer.OK) {
             if (saving) {
                 return;
             }

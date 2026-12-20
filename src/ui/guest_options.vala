@@ -109,7 +109,7 @@ namespace OptionFields {
     }
 
     public class Pick : Field {
-        private Gtk.ComboBoxText combo;
+        private Ui.Choice combo;
         public Pick (string key, string? sub, string[,] pairs) {
             this.key = key;
             this.sub = sub;
@@ -123,7 +123,7 @@ namespace OptionFields {
         protected override void load (string? current) {
             var value = current ?? "";
             combo.active_id = value;
-            if (combo.active_id == null && value != "") {
+            if (combo.active_id != value && value != "") {
                 // Something this list does not know: keep it choosable.
                 combo.append (value, value);
                 combo.active_id = value;
@@ -134,7 +134,7 @@ namespace OptionFields {
     }
 }
 
-public class GuestOptionsDialog : Gtk.Dialog {
+public class GuestOptionsDialog : Ui.Dialog {
     private Guest guest;
     private ProxmoxApi api;
     private JsonValue config;
@@ -143,16 +143,16 @@ public class GuestOptionsDialog : Gtk.Dialog {
     private Gtk.Label message;
     private string original_tags;
     private Gtk.Entry tags_entry;
-    private Gtk.ListStore? nets;     // key, raw value, summary
+    private Ui.Table? nets;     // key, summary, raw value
 
     public GuestOptionsDialog (Gtk.Window parent, ProxmoxApi api, Guest guest, JsonValue config) {
-        Object (title: "Options - %s".printf (guest.label), transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Options - %s".printf (guest.label), transient_for: parent, modal: true);
         this.api = api;
         this.guest = guest;
         this.config = config;
         set_default_size (620, 560);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button ("Save", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button ("Save", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
 
         notebook = new Gtk.Notebook ();
@@ -334,21 +334,15 @@ public class GuestOptionsDialog : Gtk.Dialog {
     }
 
     private Gtk.Widget network_page () {
-        nets = new Gtk.ListStore (3, typeof (string), typeof (string), typeof (string));
+        nets = new Ui.Table ();
+        nets.add_text ("Device", 0);
+        nets.add_text ("Configuration", 1, true);
         for (int i = 0; i < 32; i++) {
             var key = "net%d".printf (i);
             if (config.has (key)) {
                 append_net (key, config.get_str (key));
             }
         }
-        var view = new Gtk.TreeView.with_model (nets);
-        view.append_column (new Gtk.TreeViewColumn.with_attributes ("Device", new Gtk.CellRendererText (), "text", 0));
-        var renderer = new Gtk.CellRendererText ();
-        renderer.ellipsize = Pango.EllipsizeMode.END;
-        var col = new Gtk.TreeViewColumn.with_attributes ("Configuration", renderer, "text", 2);
-        col.expand = true;
-        view.append_column (col);
-        view.tooltip_column = 1;
         var add = new Gtk.Button.with_label ("Add...");
         add.clicked.connect (() => {
             string? slot = null;
@@ -362,45 +356,41 @@ public class GuestOptionsDialog : Gtk.Dialog {
                 return;
             }
             var dialog = new ContainerNicDialog (this, api, guest.node, slot, null);
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 append_net (slot, dialog.value);
             }
             dialog.destroy ();
         });
         var edit = new Gtk.Button.with_label ("Edit...");
         edit.clicked.connect (() => {
-            Gtk.TreeModel model;
-            Gtk.TreeIter iter;
-            if (!view.get_selection ().get_selected (out model, out iter)) {
+            var row = nets.selected ();
+            if (row == null) {
                 return;
             }
-            string key, raw;
-            model.get (iter, 0, out key, 1, out raw);
-            var dialog = new ContainerNicDialog (this, api, guest.node, key, raw);
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
-                nets.set (iter, 1, dialog.value, 2, summary (dialog.value));
+            var dialog = new ContainerNicDialog (this, api, guest.node, row.cell (0), row.cell (2));
+            if (Ui.run (dialog) == Ui.Answer.OK) {
+                row.cells[1] = summary (dialog.value);
+                row.cells[2] = row.tip = dialog.value;
+                row.changed ();
             }
             dialog.destroy ();
         });
-        view.row_activated.connect (() => edit.clicked ());
+        nets.activated.connect (() => edit.clicked ());
         var remove = new Gtk.Button.with_label ("Remove");
         remove.clicked.connect (() => {
-            Gtk.TreeModel model;
-            Gtk.TreeIter iter;
-            if (view.get_selection ().get_selected (out model, out iter)) {
-                nets.remove (ref iter);
+            var row = nets.selected ();
+            uint at = 0;
+            if (row != null && nets.rows.find (row, out at)) {
+                nets.rows.remove (at);
             }
         });
         var buttons = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         Ui.pack (buttons, add);
         Ui.pack (buttons, edit);
         Ui.pack_end (buttons, remove);
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
-        scroll.child = view;
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
         Ui.border (box, 12);
-        Ui.pack (box, scroll, true);
+        Ui.pack (box, nets.scrolled (), true);
         Ui.pack (box, buttons);
         return box;
     }
@@ -428,23 +418,18 @@ public class GuestOptionsDialog : Gtk.Dialog {
     }
 
     private void append_net (string key, string raw) {
-        Gtk.TreeIter iter;
-        nets.append (out iter);
-        nets.set (iter, 0, key, 1, raw, 2, summary (raw));
+        var row = new Ui.Row ({ key, summary (raw), raw });
+        row.tip = raw;
+        nets.append (row);
     }
 
     private string? net_value (string key) {
-        string? found = null;
-        nets.foreach ((model, path, iter) => {
-            string k, raw;
-            model.get (iter, 0, out k, 1, out raw);
-            if (k == key) {
-                found = raw;
-                return true;
+        foreach (var row in nets.all ()) {
+            if (row.cell (0) == key) {
+                return row.cell (2);
             }
-            return false;
-        });
-        return found;
+        }
+        return null;
     }
 
     /* What Save writes: the changed keys, and the ones to delete. */
@@ -513,15 +498,15 @@ public class GuestOptionsDialog : Gtk.Dialog {
 }
 
 /* One of a container's network interfaces. */
-public class ContainerNicDialog : Gtk.Dialog {
+public class ContainerNicDialog : Ui.Dialog {
     private Devices.Pair[] pairs;
     private Gtk.Entry name_entry;
     private BridgePicker bridge;
     private Gtk.Entry vlan_entry;
-    private Gtk.ComboBoxText v4_mode;
+    private Ui.Choice v4_mode;
     private Gtk.Entry v4_entry;
     private Gtk.Entry gw4_entry;
-    private Gtk.ComboBoxText v6_mode;
+    private Ui.Choice v6_mode;
     private Gtk.Entry v6_entry;
     private Gtk.Entry gw6_entry;
     private Gtk.Entry mac_entry;
@@ -533,10 +518,10 @@ public class ContainerNicDialog : Gtk.Dialog {
     private Gtk.Widget ok;
 
     public ContainerNicDialog (Gtk.Window parent, ProxmoxApi api, string node, string key, string? current) {
-        Object (title: "Network Device %s".printf (key), transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Network Device %s".printf (key), transient_for: parent, modal: true);
         set_default_size (480, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok = add_button ("OK", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok = add_button ("OK", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         pairs = Devices.parse_pairs (current);
         var grid = new FormGrid ();
@@ -574,8 +559,8 @@ public class ContainerNicDialog : Gtk.Dialog {
         connected.active = Devices.get_pair (pairs, "link_down") != "1";
         grid.add_wide (connected);
         message = grid.add_note ("");
-        foreach (var widget in new Gtk.Widget[] { v4_mode, v6_mode }) {
-            ((Gtk.ComboBox) widget).changed.connect (validate);
+        foreach (var mode in new Ui.Choice[] { v4_mode, v6_mode }) {
+            mode.changed.connect (validate);
         }
         Ui.pack (get_content_area (), grid, true);
         Theme.decorate (this);

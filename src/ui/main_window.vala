@@ -195,7 +195,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         was_maximized = config.get_bool ("window_maximized");
         set_default_size (normal_width, normal_height);
         if (was_maximized) {
-            maximize ();
+            Platform.maximize (this);
         }
         // Fullscreen is a console mode, never what the app reopens as, so
         // the flag keeps its last value meanwhile.
@@ -235,7 +235,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         paned.position = (int) config.get_int ("sidebar_width");
 
         var name_format = config.get_string ("tree_name_format");
-        sidebar = new Sidebar (Theme.current_row_ypad (), name_format != "" ? name_format : "name",
+        sidebar = new Sidebar (name_format != "" ? name_format : "name",
                                config.get ("templates_last") == null || config.get_bool ("templates_last"));
         sidebar.guest_selected.connect (on_guest_selected);
         sidebar.guest_activated.connect ((key) => open_console (key));
@@ -786,9 +786,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
     // -- appearance ------------------------------------------------------
 
     public void apply_appearance () {
-        var dark = Theme.apply (config);
-        sidebar.set_row_ypad (Theme.current_row_ypad ());
-        sidebar.set_dark (dark);
+        Theme.apply (config);
         update_connection_label ();
     }
 
@@ -1404,7 +1402,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         var full = dialog.full_clone;
         var storage = dialog.target_storage;
         dialog.destroy ();
-        if (response != Gtk.ResponseType.OK || vmid <= 0) {
+        if (response != Ui.Answer.OK || vmid <= 0) {
             return;
         }
         set_status ("%s: cloning to %lld %s...".printf (guest.label, vmid, name));
@@ -1479,7 +1477,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             var spec = dialog.spec ();
             node = dialog.node;
             dialog.destroy ();
-            if (response != Gtk.ResponseType.OK) {
+            if (response != Ui.Answer.OK) {
                 return;
             }
             form = spec.to_form ();
@@ -1490,7 +1488,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             var spec = dialog.spec ();
             node = dialog.node;
             dialog.destroy ();
-            if (response != Gtk.ResponseType.OK) {
+            if (response != Ui.Answer.OK) {
                 return;
             }
             form = spec.to_form ();
@@ -1664,7 +1662,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             var dialog = new GuestOptionsDialog (this, api, guest, fresh);
             FormData? changes = null;
             string[] deleted = {};
-            while (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            while (Ui.run (dialog) == Ui.Answer.OK) {
                 var trouble = dialog.problem ();
                 if (trouble != null) {
                     error_dialog ("Cannot save", trouble);
@@ -1731,7 +1729,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         var protect = dialog.protect;
         var prune = dialog.prune;
         dialog.destroy ();
-        if (response != Gtk.ResponseType.OK || storage == "") {
+        if (response != Ui.Answer.OK || storage == "") {
             return;
         }
         var label = "Back up %s".printf (guest.label);
@@ -1784,7 +1782,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         var start = dialog.start;
         var kind = dialog.backup_kind;
         dialog.destroy ();
-        if (response != Gtk.ResponseType.OK) {
+        if (response != Ui.Answer.OK) {
             return;
         }
         if (overwrite && !Dialogs.confirm (this, "Restore", "Overwrite %lld with the backup?\n\n".printf (vmid)
@@ -1825,7 +1823,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         var storage = dialog.target_storage;
         var local_disks = dialog.with_local_disks;
         dialog.destroy ();
-        if (response != Gtk.ResponseType.OK || target == "") {
+        if (response != Ui.Answer.OK || target == "") {
             return;
         }
         var label = "Migrate %s to %s".printf (guest.label, target);
@@ -2653,7 +2651,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             var description = dialog.snapshot_description;
             var ram = dialog.include_ram;
             dialog.destroy ();
-            if (response != Gtk.ResponseType.OK || name == "") {
+            if (response != Ui.Answer.OK || name == "") {
                 return;
             }
             run_snapshot (guest, "Snapshot %s".printf (name),
@@ -3449,15 +3447,14 @@ public class MainWindow : Gtk.Window, ShortcutHost {
 
     /* 1 take over, 2 VNC, 0 cancelled. */
     private int ask_takeover (Guest guest, string summary) {
-        var dialog = new Gtk.MessageDialog (this, Gtk.DialogFlags.MODAL, Gtk.MessageType.QUESTION,
-                                            Gtk.ButtonsType.NONE, "%s: console already in use", guest.label);
-        dialog.format_secondary_text ("%s\n\nQEMU serves one SPICE client at a time, so taking over will disconnect "
-                                      + "them. VNC can be shared, at the cost of the clipboard, audio and guest "
-                                      + "resize.", summary);
-        dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
+        var dialog = new Ui.MessageDialog (
+            this, "%s: console already in use".printf (guest.label),
+            "%s\n\nQEMU serves one SPICE client at a time, so taking over will disconnect them. VNC can be shared, at "
+            .printf (summary) + "the cost of the clipboard, audio and guest resize.");
+        dialog.add_button ("Cancel", Ui.Answer.CANCEL);
         dialog.add_button ("Open with VNC", 2).add_css_class ("suggested-action");
         dialog.add_button ("Take Over", 1).add_css_class ("destructive-action");
-        dialog.set_default_response (Gtk.ResponseType.CANCEL);
+        dialog.set_default_response (Ui.Answer.CANCEL);
         Theme.decorate (dialog);
         var response = Ui.run (dialog);
         dialog.destroy ();
@@ -3753,17 +3750,11 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         if (console == null) {
             return;
         }
-        var chooser = new Gtk.FileChooserNative ("Save Console Screenshot", this, Gtk.FileChooserAction.SAVE,
-                                                 "_Save", "_Cancel");
-        chooser.set_current_name ("%s.png".printf (console.title));
         var png = new Gtk.FileFilter ();
         png.set_filter_name ("PNG image");
         png.add_pattern ("*.png");
-        chooser.add_filter (png);
-        var response = Ui.run_native (chooser);
-        var path = Ui.chosen_path (chooser);
-        chooser.destroy ();
-        if (response != Gtk.ResponseType.ACCEPT || path == null) {
+        var path = Ui.Files.save (this, "Save Console Screenshot", "%s.png".printf (console.title), null, { png });
+        if (path == null) {
             return;
         }
         // The native dialog does not append the filter's extension.
@@ -4446,7 +4437,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             if (position >= 0) {
                 panes.insert (tab, label, panes.primary, position);
             } else {
-                panes.append (tab, label);
+                panes.add_page (tab, label);
             }
             summary.show_guest (guest, api_for_key (key));
             load_guest_notes (guest);
@@ -4564,7 +4555,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             node_tabs.insert (node_key, tab);
             var label = new ConsoleTabLabel (node.name, "");
             label.close_requested.connect (() => close_node (node_key));
-            panes.append (tab, label);
+            panes.add_page (tab, label);
             sync_node_tab_icon (tab, node);
             summary.show_node (node, api_for_key (node_key), guests_on (node));
         }
@@ -4581,12 +4572,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         if (label == null) {
             return;
         }
-        var stamp = "%s|%s".printf (node.status, sidebar.is_dark.to_string ());
-        if (label.get_data<string> ("node-stamp") == stamp) {
-            return;
-        }
-        label.set_data<string> ("node-stamp", stamp);
-        label.set_tab_icon (Icons.node_icon (node, sidebar.is_dark), "%s\n%s".printf (node.name, node.status));
+        label.set_tab_icon (Icons.node_look (node), "%s\n%s".printf (node.name, node.status));
     }
 
     /* A terminal on the node itself: the termproxy console a container gets,
@@ -4937,12 +4923,12 @@ public class MainWindow : Gtk.Window, ShortcutHost {
     /* Something irreversible, confirmed by typing the VMID: a dialog
      * dismissed by reflex is how the wrong guest would be destroyed. */
     private bool confirm_destroy (string title, string message, string expected, out bool purge) {
-        var dialog = new Gtk.Dialog.with_buttons (title, this, Gtk.DialogFlags.MODAL);
-        dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var confirm = dialog.add_button (title, Gtk.ResponseType.OK);
+        var dialog = new Ui.Dialog.with_buttons (title, this);
+        dialog.add_button ("Cancel", Ui.Answer.CANCEL);
+        var confirm = dialog.add_button (title, Ui.Answer.OK);
         confirm.add_css_class ("destructive-action");
         confirm.sensitive = false;
-        dialog.set_default_response (Gtk.ResponseType.CANCEL);
+        dialog.set_default_response (Ui.Answer.CANCEL);
         dialog.set_default_size (460, -1);
         var content = dialog.get_content_area ();
         content.spacing = 8;
@@ -4971,16 +4957,16 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         purge = purge_check.active;
         var matched = entry.text.strip () == expected;
         dialog.destroy ();
-        return response == Gtk.ResponseType.OK && matched;
+        return response == Ui.Answer.OK && matched;
     }
 
     /* One line of text, or null if cancelled. */
     private string? prompt (string title, string message, string placeholder = "") {
-        var dialog = new Gtk.Dialog.with_buttons (title, this, Gtk.DialogFlags.MODAL);
-        dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = dialog.add_button (title, Gtk.ResponseType.OK);
+        var dialog = new Ui.Dialog.with_buttons (title, this);
+        dialog.add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = dialog.add_button (title, Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
-        dialog.set_default_response (Gtk.ResponseType.OK);
+        dialog.set_default_response (Ui.Answer.OK);
         dialog.set_default_size (460, -1);
         var content = dialog.get_content_area ();
         content.spacing = 6;
@@ -4999,13 +4985,13 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         var response = Ui.run (dialog);
         var text = entry.text.strip ();
         dialog.destroy ();
-        return response == Gtk.ResponseType.OK && text != "" ? text : null;
+        return response == Ui.Answer.OK && text != "" ? text : null;
     }
 
     /* Scrollable monospace output, for agent results. */
     private void show_text (string title, string body) {
-        var dialog = new Gtk.Dialog.with_buttons (title, this, Gtk.DialogFlags.MODAL);
-        dialog.add_button ("Close", Gtk.ResponseType.CLOSE);
+        var dialog = new Ui.Dialog.with_buttons (title, this);
+        dialog.add_button ("Close", Ui.Answer.CLOSE);
         dialog.set_default_size (640, 400);
         var buffer = new Gtk.TextBuffer (null);
         buffer.text = body != "" ? body : "(no output)";
@@ -5126,7 +5112,6 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         }
         popouts.remove_all ();
         task_feed.stop ();
-        sidebar.stop ();
         dark_watcher.stop ();
         foreach (var key in tabs.get_keys ()) {
             close_console (key);

@@ -77,6 +77,7 @@ public class GuestSummary : Ui.ScrolledPage {
 
         var heading = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         status_icon = new Gtk.Image ();
+        status_icon.pixel_size = HEADING_ICON;
         Ui.pack (heading, status_icon);
         title = new Gtk.Label (null);
         title.xalign = 0;
@@ -516,11 +517,10 @@ public class GuestSummary : Ui.ScrolledPage {
     }
 
     private void set_status_icon (Guest? shown) {
-        var pixbuf = shown != null ? Icons.guest_icon (shown, Theme.current_dark (), HEADING_ICON) : null;
-        if (pixbuf == null) {
+        if (shown == null) {
             status_icon.clear ();
         } else {
-            status_icon.set_from_pixbuf (pixbuf);
+            Icons.show (status_icon, Icons.guest_look (shown));
         }
     }
 

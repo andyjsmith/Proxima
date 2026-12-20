@@ -307,7 +307,7 @@ public class UsbRedirection : Object, UsbHost {
             if (device.connected) {
                 Spice.UsbDevice? live = known.lookup (device.key);
                 if (live != null) {
-                    manager.disconnect_device (live);
+                    manager.disconnect_device_async.begin (live, null);
                 }
             }
         }

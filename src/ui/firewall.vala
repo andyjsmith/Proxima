@@ -4,25 +4,38 @@
 
 namespace Proxima {
 
-public class FirewallDialog : Gtk.Dialog {
+public class FirewallDialog : Ui.Dialog {
     private Busy busy;
     private ProxmoxApi api;
     private Guest guest;
-    private Gtk.ListStore rules;    // pos, on, type, action, macro, iface, source, dest, proto, dport, sport, comment, raw-json
-    private Gtk.TreeView view;
+    private Ui.Table rules = new Ui.Table ();
+
+    private class RuleRow : Ui.Row {
+        public JsonValue rule;
+        public int64 pos { get { return rule.get_int ("pos"); } }
+
+        public RuleRow (JsonValue rule) {
+            var type = rule.get_str ("type");
+            base ({ type == "in" || type == "out" ? type : "group", rule.get_str ("action"), rule.get_str ("macro"),
+                    rule.get_str ("iface"), rule.get_str ("source"), rule.get_str ("dest"), rule.get_str ("proto"),
+                    rule.get_str ("dport"), rule.get_str ("sport"), rule.get_str ("comment") });
+            this.rule = rule;
+            on = rule.get ("enable") != null && rule.get ("enable").truthy ();
+        }
+    }
     private Gtk.Label status;
     private string[] groups = {};
 
     private Gtk.Switch enable_switch;
-    private Gtk.ComboBoxText policy_in;
-    private Gtk.ComboBoxText policy_out;
+    private Ui.Choice policy_in;
+    private Ui.Choice policy_out;
     private Gtk.CheckButton dhcp;
     private Gtk.CheckButton ndp;
     private Gtk.CheckButton radv;
     private Gtk.CheckButton macfilter;
     private Gtk.CheckButton ipfilter;
-    private Gtk.ComboBoxText log_in;
-    private Gtk.ComboBoxText log_out;
+    private Ui.Choice log_in;
+    private Ui.Choice log_out;
     private JsonValue options = JsonValue.new_object ();
     private bool loading;
 
@@ -32,11 +45,11 @@ public class FirewallDialog : Gtk.Dialog {
     };
 
     public FirewallDialog (Gtk.Window parent, ProxmoxApi api, Guest guest) {
-        Object (title: "Firewall - %s".printf (guest.label), transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Firewall - %s".printf (guest.label), transient_for: parent, modal: true);
         this.api = api;
         this.guest = guest;
         set_default_size (920, 520);
-        add_button ("Close", Gtk.ResponseType.CLOSE);
+        add_button ("Close", Ui.Answer.CLOSE);
 
         var notebook = new Gtk.Notebook ();
         notebook.append_page (rules_page (), new Gtk.Label ("Rules"));
@@ -55,29 +68,18 @@ public class FirewallDialog : Gtk.Dialog {
     }
 
     private Gtk.Widget rules_page () {
-        rules = new Gtk.ListStore (13, typeof (int64), typeof (bool), typeof (string), typeof (string), typeof (string),
-                                   typeof (string), typeof (string), typeof (string), typeof (string), typeof (string),
-                                   typeof (string), typeof (string), typeof (string));
-        view = new Gtk.TreeView.with_model (rules);
-        var toggle = new Gtk.CellRendererToggle ();
-        toggle.toggled.connect (toggle_rule);
-        view.append_column (new Gtk.TreeViewColumn.with_attributes ("On", toggle, "active", 1));
-        string[] titles = { "", "", "Direction", "Action", "Macro", "Interface", "Source", "Destination", "Protocol",
+        rules.add_check ("On", toggle_rule);
+        string[] titles = { "Direction", "Action", "Macro", "Interface", "Source", "Destination", "Protocol",
                             "Dest. port", "Source port", "Comment" };
-        for (int i = 2; i < titles.length; i++) {
-            var renderer = new Gtk.CellRendererText ();
-            renderer.ellipsize = Pango.EllipsizeMode.END;
-            var column = new Gtk.TreeViewColumn.with_attributes (titles[i], renderer, "text", i);
-            column.resizable = true;
-            column.expand = i == 11;
-            view.append_column (column);
+        for (int i = 0; i < titles.length; i++) {
+            rules.add_text (titles[i], i, i == titles.length - 1);
         }
-        view.row_activated.connect (() => edit_rule ());
+        rules.activated.connect (() => edit_rule ());
 
         var add = new Gtk.Button.with_label ("Add...");
         add.clicked.connect (() => {
             var dialog = new FirewallRuleDialog (this, null, groups);
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 var rule = dialog.form ();
                 Background.run ("fw-add", () => { api.add_firewall_rule (guest.node, guest.vmid, rule, guest.kind); },
                                 after ("Add rule"));
@@ -94,11 +96,11 @@ public class FirewallDialog : Gtk.Dialog {
         var remove = new Gtk.Button.with_label ("Remove");
         remove.add_css_class ("destructive-action");
         remove.clicked.connect (() => {
-            int64 pos;
-            JsonValue? rule;
-            if (!selected (out pos, out rule)) {
+            var row = (RuleRow?) rules.selected ();
+            if (row == null) {
                 return;
             }
+            var pos = row.pos;
             if (!Dialogs.confirm (this, "Remove", "Remove rule %lld?".printf (pos))) {
                 return;
             }
@@ -110,12 +112,9 @@ public class FirewallDialog : Gtk.Dialog {
             Ui.pack (actions, button);
         }
         Ui.pack_end (actions, remove);
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
-        scroll.child = view;
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
         Ui.border (box, 8);
-        busy = new Busy (scroll);
+        busy = new Busy (rules.scrolled ());
         Ui.pack (box, busy, true);
         Ui.pack (box, actions);
         return box;
@@ -186,15 +185,7 @@ public class FirewallDialog : Gtk.Dialog {
             }
             rules.clear ();
             foreach (var rule in fresh) {
-                Gtk.TreeIter iter;
-                rules.append (out iter);
-                var type = rule.get_str ("type");
-                rules.set (iter, 0, rule.get_int ("pos"), 1, rule.get ("enable") != null && rule.get ("enable").truthy (),
-                           2, type == "in" ? "in" : (type == "out" ? "out" : "group"),
-                           3, rule.get_str ("action"), 4, rule.get_str ("macro"), 5, rule.get_str ("iface"),
-                           6, rule.get_str ("source"), 7, rule.get_str ("dest"), 8, rule.get_str ("proto"),
-                           9, rule.get_str ("dport"), 10, rule.get_str ("sport"), 11, rule.get_str ("comment"),
-                           12, rule.write ());
+                rules.append (new RuleRow (rule));
             }
             options = opts;
             loading = true;
@@ -235,32 +226,14 @@ public class FirewallDialog : Gtk.Dialog {
                         after ("Firewall options"));
     }
 
-    private bool selected (out int64 pos, out JsonValue? rule) {
-        pos = -1;
-        rule = null;
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!view.get_selection ().get_selected (out model, out iter)) {
-            return false;
-        }
-        string raw;
-        model.get (iter, 0, out pos, 12, out raw);
-        try {
-            rule = JsonValue.parse (raw);
-        } catch (Error e) {
-            rule = JsonValue.new_object ();
-        }
-        return true;
-    }
-
     private void edit_rule () {
-        int64 pos;
-        JsonValue? rule;
-        if (!selected (out pos, out rule)) {
+        var row = (RuleRow?) rules.selected ();
+        if (row == null) {
             return;
         }
-        var dialog = new FirewallRuleDialog (this, rule, groups);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        var pos = row.pos;
+        var dialog = new FirewallRuleDialog (this, row.rule, groups);
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var data = dialog.form ();
             Background.run ("fw-edit", () => { api.update_firewall_rule (guest.node, guest.vmid, pos, data, guest.kind); },
                             after ("Edit rule"));
@@ -268,30 +241,20 @@ public class FirewallDialog : Gtk.Dialog {
         dialog.destroy ();
     }
 
-    private void toggle_rule (string path) {
-        Gtk.TreeIter iter;
-        if (loading) {
-            return;
-        }
-        if (!rules.get_iter_from_string (out iter, path)) {
-            return;
-        }
-        int64 pos;
-        bool on;
-        rules.get (iter, 0, out pos, 1, out on);
-        var data = new FormData ().add_int ("enable", on ? 0 : 1);
-        rules.set (iter, 1, !on);
+    private void toggle_rule (Ui.Row row) {
+        var pos = ((RuleRow) row).pos;
+        var data = new FormData ().add_int ("enable", row.on ? 1 : 0);
         Background.run ("fw-toggle", () => { api.update_firewall_rule (guest.node, guest.vmid, pos, data, guest.kind); },
-                        after (on ? "Disable rule" : "Enable rule"));
+                        after (row.on ? "Enable rule" : "Disable rule"));
     }
 
     private void move_rule (int direction) {
-        int64 pos;
-        JsonValue? rule;
-        if (!selected (out pos, out rule)) {
+        var row = (RuleRow?) rules.selected ();
+        if (row == null) {
             return;
         }
-        var count = rules.iter_n_children (null);
+        var pos = row.pos;
+        var count = rules.count;
         var target = pos + direction;
         if (target < 0 || target >= count) {
             return;
@@ -306,21 +269,21 @@ public class FirewallDialog : Gtk.Dialog {
 
 /* One rule: a direction, an action and what it matches, or a security
  * group to include. */
-public class FirewallRuleDialog : Gtk.Dialog {
+public class FirewallRuleDialog : Ui.Dialog {
     private JsonValue? existing;
-    private Gtk.ComboBoxText type_combo;
-    private Gtk.ComboBoxText action_combo;
-    private Gtk.ComboBoxText group_combo;
+    private Ui.Choice type_combo;
+    private Ui.Choice action_combo;
+    private Ui.Choice group_combo;
     private Gtk.Entry macro_entry;
     private Gtk.Entry iface_entry;
     private Gtk.Entry source_entry;
     private Gtk.Entry dest_entry;
-    private Gtk.ComboBoxText proto_combo;
+    private Ui.EntryChoice proto_combo;
     private Gtk.Entry dport_entry;
     private Gtk.Entry sport_entry;
     private Gtk.Entry comment_entry;
     private Gtk.CheckButton enable_check;
-    private Gtk.ComboBoxText log_combo;
+    private Ui.Choice log_combo;
     private Gtk.Widget[] rule_only = {};
 
     private const string[] MACROS = {
@@ -331,11 +294,11 @@ public class FirewallRuleDialog : Gtk.Dialog {
 
     public FirewallRuleDialog (Gtk.Window parent, JsonValue? existing, string[] groups) {
         Object (title: existing == null ? "Add Firewall Rule" : "Edit Firewall Rule", transient_for: parent,
-                modal: true, use_header_bar: 0);
+                modal: true);
         this.existing = existing;
         set_default_size (520, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button (existing == null ? "Add" : "Save", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button (existing == null ? "Add" : "Save", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         type_combo = Forms.choices ({ { "in", "In" }, { "out", "Out" }, { "group", "Security group" } },
@@ -343,7 +306,7 @@ public class FirewallRuleDialog : Gtk.Dialog {
         type_combo.sensitive = existing == null;
         type_combo.changed.connect (sync);
         grid.add_row ("Direction", type_combo);
-        group_combo = new Gtk.ComboBoxText ();
+        group_combo = new Ui.Choice ();
         foreach (var group in groups) {
             group_combo.append (group, group);
         }
@@ -357,11 +320,11 @@ public class FirewallRuleDialog : Gtk.Dialog {
         iface_entry = text (grid, "Interface", "iface", "net0", false);
         source_entry = text (grid, "Source", "source", "any (address, CIDR, range or +ipset)", true);
         dest_entry = text (grid, "Destination", "dest", "any", true);
-        proto_combo = new Gtk.ComboBoxText.with_entry ();
+        proto_combo = new Ui.EntryChoice ();
         foreach (var proto in new string[] { "", "tcp", "udp", "icmp", "ipv6-icmp", "esp", "gre" }) {
             proto_combo.append (proto, proto == "" ? "any" : proto);
         }
-        ((Gtk.Entry) proto_combo.get_child ()).text = value_of ("proto", "");
+        proto_combo.entry.text = value_of ("proto", "");
         rule_only += grid.add_row ("Protocol", proto_combo);
         dport_entry = text (grid, "Destination port", "dport", "22 or 8000:8100", true);
         sport_entry = text (grid, "Source port", "sport", "any", true);
@@ -398,11 +361,11 @@ public class FirewallRuleDialog : Gtk.Dialog {
     }
 
     private Gtk.Entry combo_entry (FormGrid grid, string label, string[] items, string current, string tooltip) {
-        var combo = new Gtk.ComboBoxText.with_entry ();
+        var combo = new Ui.EntryChoice ();
         foreach (var item in items) {
             combo.append (item, item == "" ? "none" : item);
         }
-        var entry = (Gtk.Entry) combo.get_child ();
+        var entry = combo.entry;
         entry.text = current;
         rule_only += grid.add_row (label, combo, tooltip);
         return entry;
@@ -444,7 +407,7 @@ public class FirewallRuleDialog : Gtk.Dialog {
             put (data, "macro", macro == "none" ? "" : macro);
             put (data, "source", source_entry.text.strip ());
             put (data, "dest", dest_entry.text.strip ());
-            var proto = ((Gtk.Entry) proto_combo.get_child ()).text.strip ();
+            var proto = proto_combo.entry.text.strip ();
             put (data, "proto", proto == "any" ? "" : proto);
             put (data, "dport", dport_entry.text.strip ());
             put (data, "sport", sport_entry.text.strip ());

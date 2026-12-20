@@ -78,7 +78,7 @@ public class NodeSummary : Ui.ScrolledPage {
     private Gtk.Button shell_button;
     private HashTable<string, Meter> meters = new HashTable<string, Meter> (str_hash, str_equal);
     private HashTable<string, Gtk.Label> values = new HashTable<string, Gtk.Label> (str_hash, str_equal);
-    private Gtk.ComboBoxText timeframe_combo;
+    private Ui.Choice timeframe_combo;
     private Graphs.TimeSeriesGraph cpu_graph;
     private Graphs.TimeSeriesGraph memory_graph;
     private Graphs.TimeSeriesGraph network_graph;
@@ -101,6 +101,7 @@ public class NodeSummary : Ui.ScrolledPage {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 8);
         var heading = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
         status_icon = new Gtk.Image ();
+        status_icon.pixel_size = HEADING_ICON;
         Ui.pack (heading, status_icon);
         title = new Gtk.Label (null);
         title.xalign = 0;
@@ -174,7 +175,7 @@ public class NodeSummary : Ui.ScrolledPage {
         label.add_css_class ("summary-key");
         Ui.pack (header, label);
 
-        timeframe_combo = new Gtk.ComboBoxText ();
+        timeframe_combo = new Ui.Choice ();
         for (int i = 0; i < TIMEFRAME_IDS.length; i++) {
             timeframe_combo.append (TIMEFRAME_IDS[i], TIMEFRAME_LABELS[i]);
         }
@@ -204,7 +205,7 @@ public class NodeSummary : Ui.ScrolledPage {
             Ui.pack (box, frame);
             if (graph == pressure_graph) {
                 frame.visible = false;
-                graph.show ();
+                graph.visible = true;
                 pressure_frame = frame;
             }
         }
@@ -250,16 +251,11 @@ public class NodeSummary : Ui.ScrolledPage {
             memory_graph.set_series ({});
             network_graph.set_series ({});
             pressure_graph.set_series ({});
-            pressure_frame.hide ();
+            pressure_frame.visible = false;
         }
 
         title.set_markup ("<b>%s</b>".printf (Markup.escape_text (shown.name)));
-        var pixbuf = Icons.node_icon (shown, Theme.current_dark (), HEADING_ICON);
-        if (pixbuf == null) {
-            status_icon.clear ();
-        } else {
-            status_icon.set_from_pixbuf (pixbuf);
-        }
+        Icons.show (status_icon, Icons.node_look (shown));
         subtitle.label = shown.connection != "" ? "Node on %s".printf (shown.connection) : "Node";
         shell_button.sensitive = shown.online && api != null;
 

@@ -41,7 +41,7 @@ public class ApiErrorDetail : Object {
     /* CERT_MISMATCH: the fingerprint that was pinned. */
     public string expected { get; set; default = ""; }
 
-    private static Private slot = new Private (Object.unref);
+    private static Threads.Slot slot;
 
     /* What the last ApiError raised on this thread carried. Never null: an
      * error raised without detail reads as an empty one. */

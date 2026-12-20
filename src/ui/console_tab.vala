@@ -77,12 +77,10 @@ public class ConsoleTabLabel : Gtk.Box {
 
     /* Wear a given picture instead of a protocol icon -- a node's tab shows
      * what the tree shows -- and stop following the protocol. */
-    public void set_tab_icon (Gdk.Pixbuf? pixbuf, string tooltip = "") {
+    public void set_tab_icon (Icons.Look look, string tooltip = "") {
         fixed_icon = true;
         icon_name = null;
-        if (pixbuf != null) {
-            icon.set_from_pixbuf (pixbuf);
-        }
+        Icons.show (icon, look);
         icon.tooltip_text = tooltip;
         label.tooltip_text = tooltip;
     }

@@ -16,7 +16,7 @@ namespace Proxima {
  *
  * The fingerprint is selectable and monospaced, since the only way to check
  * it is against what the server prints about itself. */
-public class TrustCertificateDialog : Gtk.Dialog {
+public class TrustCertificateDialog : Ui.Dialog {
     public const int TRUST = 1;
     public const int CANCEL = 2;
 
@@ -130,7 +130,7 @@ public class TrustCertificateDialog : Gtk.Dialog {
 }
 
 /* Collects a host and credentials and returns a connected Connection. */
-public class LoginDialog : Gtk.Dialog {
+public class LoginDialog : Ui.Dialog {
     public Connection? connection = null;
     private Config config;
     private bool busy = false;
@@ -138,7 +138,7 @@ public class LoginDialog : Gtk.Dialog {
     private Gtk.Widget connect_button;
     private Gtk.Entry host_entry;
     private Gtk.Entry user_entry;
-    private Gtk.ComboBoxText realm_combo;
+    private Ui.Choice realm_combo;
     private Gtk.Entry password_entry;
     private Gtk.Entry otp_entry;
     private Gtk.CheckButton save_check;
@@ -149,10 +149,10 @@ public class LoginDialog : Gtk.Dialog {
         Object (title: "Connect to Proxmox VE", transient_for: parent, modal: true);
         this.config = config;
 
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        connect_button = add_button ("Connect", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        connect_button = add_button ("Connect", Ui.Answer.OK);
         connect_button.add_css_class ("suggested-action");
-        set_default_response (Gtk.ResponseType.OK);
+        set_default_response (Ui.Answer.OK);
         set_default_size (420, -1);
 
         var content = get_content_area ();
@@ -170,7 +170,7 @@ public class LoginDialog : Gtk.Dialog {
         user_entry = entry_row (grid, 1, "Username", stored_user != "" ? stored_user : "root");
 
         grid.attach (caption ("Realm"), 0, 2, 1, 1);
-        realm_combo = new Gtk.ComboBoxText ();
+        realm_combo = new Ui.Choice ();
         realm_combo.append ("pam", "pam (Linux PAM)");
         realm_combo.append ("pve", "pve (Proxmox VE)");
         var realm = config.get_string ("realm");
@@ -210,7 +210,7 @@ public class LoginDialog : Gtk.Dialog {
         response.connect (on_response);
         Theme.decorate (this);
         present ();
-        spinner.hide ();
+        spinner.visible = false;
 
         if (host_entry.text != "") {
             password_entry.grab_focus ();
@@ -266,7 +266,7 @@ public class LoginDialog : Gtk.Dialog {
     // -- flow --------------------------------------------------------------
 
     private void on_response (int response_id) {
-        if (response_id != Gtk.ResponseType.OK || busy) {
+        if (response_id != Ui.Answer.OK || busy) {
             return;
         }
         Signal.stop_emission_by_name (this, "response");
@@ -379,7 +379,7 @@ public class LoginDialog : Gtk.Dialog {
         config.set_string ("realm", attempt.realm);
         config.save ();
         set_busy (false);
-        response (Gtk.ResponseType.APPLY);
+        response (Ui.Answer.APPLY);
     }
 
     /* Show the dialog; a connected Connection, or null. */
@@ -388,12 +388,12 @@ public class LoginDialog : Gtk.Dialog {
         Connection? result = null;
         while (true) {
             var answer = Ui.run (dialog);
-            if (answer == Gtk.ResponseType.APPLY) {
+            if (answer == Ui.Answer.APPLY) {
                 result = dialog.connection;
                 break;
             }
-            if (answer == Gtk.ResponseType.CANCEL || answer == Gtk.ResponseType.DELETE_EVENT
-                || answer == Gtk.ResponseType.NONE) {
+            if (answer == Ui.Answer.CANCEL || answer == Ui.Answer.DISMISSED
+                || answer == Ui.Answer.NONE) {
                 break;
             }
         }

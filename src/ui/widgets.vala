@@ -1,6 +1,5 @@
 /* Small pieces GTK 4 does not provide itself: boxes packed from both ends,
- * dialogs that are waited for, and menus, toolbars and folder buttons built
- * from ordinary widgets.
+ * and menus and toolbars built from ordinary widgets.
  *
  * Menus are widgets in a popover rather than a menu model, because the code
  * that enables, relabels and explains an action treats a toolbar button and
@@ -29,7 +28,7 @@ private void place (Gtk.Box box, Gtk.Widget child, bool expand, bool fill, int p
     } else {
         if (!box.vexpand_set) {
             // The one exception: a dialog's contents fill it.
-            var dialog = box.get_root () as Gtk.Dialog;
+            var dialog = box.get_root () as Dialog;
             box.vexpand = dialog != null && dialog.get_content_area () == box;
         }
         if (expand) {
@@ -138,6 +137,14 @@ public Gtk.Image icon_and_label (Gtk.Button button, string icon, string label) {
     return image;
 }
 
+/* What is being dragged, in words beside the pointer. */
+public void drag_label (Gdk.Drag drag, string text) {
+    var label = new Gtk.Label (text);
+    label.add_css_class ("drag-label");
+    ((Gtk.DragIcon) Platform.drag_icon (drag)).child = label;
+    drag.set_hotspot (-12, -4);
+}
+
 public Gtk.CheckButton radio (Gtk.CheckButton group, string label) {
     var button = new Gtk.CheckButton.with_label (label);
     button.group = group;
@@ -163,7 +170,7 @@ public void quit () {
     }
 }
 
-// -- windows and dialogs -----------------------------------------------------
+// -- windows -----------------------------------------------------
 
 public delegate void Callback ();
 
@@ -191,100 +198,7 @@ public void on_closed (Gtk.Window window, owned Callback callback) {
     });
 }
 
-/* Show a dialog and wait for its answer. */
-public int run (Gtk.Dialog dialog) {
-    var loop = new MainLoop ();
-    int answer = Gtk.ResponseType.NONE;
-    var answered = dialog.response.connect ((id) => {
-        answer = id;
-        loop.quit ();
-    });
-    var gone = ((Gtk.Widget) dialog).unrealize.connect (() => loop.quit ());
-    dialog.modal = true;
-    if (dialog is Gtk.MessageDialog) {
-        // GTK gives these neither a title nor any room under the titlebar.
-        dialog.title = "Proxima";
-        dialog.get_content_area ().margin_top = 12;
-    }
-    dialog.present ();
-    loop.run ();
-    dialog.disconnect (answered);
-    dialog.disconnect (gone);
-    return answer;
-}
-
-/* The same for a window with no responses, such as About. */
-public void run_window (Gtk.Window window) {
-    var loop = new MainLoop ();
-    var gone = ((Gtk.Widget) window).unrealize.connect (() => loop.quit ());
-    window.modal = true;
-    window.present ();
-    // Otherwise the first label is focused, with its text selected.
-    if (window.get_focus () is Gtk.Label) {
-        ((Gtk.Label) window.get_focus ()).select_region (0, 0);
-    }
-    window.set_focus (null);
-    loop.run ();
-    window.disconnect (gone);
-}
-
-public int run_native (Gtk.NativeDialog dialog) {
-    var loop = new MainLoop ();
-    int answer = Gtk.ResponseType.NONE;
-    var answered = dialog.response.connect ((id) => {
-        answer = id;
-        loop.quit ();
-    });
-    dialog.modal = true;
-    dialog.show ();
-    loop.run ();
-    dialog.disconnect (answered);
-    return answer;
-}
-
-public string? chosen_path (Gtk.FileChooser chooser) {
-    var file = chooser.get_file ();
-    return file != null ? file.get_path () : null;
-}
-
-/* A button naming a folder, which opens a chooser for another. */
-public class FolderButton : Gtk.Button {
-    public signal void chosen ();
-    public string? path { get; private set; default = null; }
-    private string heading;
-
-    public FolderButton (string heading) {
-        this.heading = heading;
-        choose (null);
-        clicked.connect (() => {
-            var chooser = new Gtk.FileChooserNative (this.heading, window_of (this),
-                                                     Gtk.FileChooserAction.SELECT_FOLDER, "Choose", "Cancel");
-            if (path != null) {
-                try {
-                    chooser.set_current_folder (File.new_for_path (path));
-                } catch (Error e) {
-                    debug ("folder not preselected: %s", e.message);
-                }
-            }
-            if (run_native (chooser) == Gtk.ResponseType.ACCEPT) {
-                choose (chosen_path (chooser));
-                chosen ();
-            }
-            chooser.destroy ();
-        });
-    }
-
-    public void choose (string? folder) {
-        path = folder != "" ? folder : null;
-        label = path != null ? Path.get_basename (path) : "(None)";
-        tooltip_text = path;
-    }
-}
-
-// GTK 4 closes Gtk.ScrolledWindow and Gtk.ComboBoxText to subclasses. These
-// two stand in where the app wants one of its own.
-
-/* A scrolling page. */
+/* A scrolling page. GTK 4 closes Gtk.ScrolledWindow to subclasses. */
 public class ScrolledPage : Gtk.Box {
     protected Gtk.ScrolledWindow scroller = new Gtk.ScrolledWindow ();
 
@@ -298,33 +212,6 @@ public class ScrolledPage : Gtk.Box {
     public Gtk.Widget? child {
         get { return scroller.child; }
         set { scroller.child = value; }
-    }
-}
-
-/* A list of labels, each with an ID. */
-public class TextCombo : Gtk.ComboBox {
-    private Gtk.ListStore rows = new Gtk.ListStore (2, typeof (string), typeof (string));
-
-    construct {
-        model = rows;
-        id_column = 1;
-        if (has_entry) {
-            entry_text_column = 0;
-        } else {
-            var cell = new Gtk.CellRendererText ();
-            pack_start (cell, true);
-            add_attribute (cell, "text", 0);
-        }
-    }
-
-    public void append (string? id, string text) {
-        Gtk.TreeIter row;
-        rows.append (out row);
-        rows.set (row, 0, text, 1, id);
-    }
-
-    public void remove_all () {
-        rows.clear ();
     }
 }
 

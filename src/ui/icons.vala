@@ -1,5 +1,5 @@
-/* The window icon, and the recoloured status icons the tree and the
- * summary share.
+/* The window icon, and the status icons the tree, the tabs and the summary
+ * share.
  *
  * The application icon is compiled into the executable as a GResource laid
  * out as an icon theme, so there is no file to find: nothing has to search a
@@ -66,67 +66,64 @@ public unowned string colour (string role, bool dark) {
     }
 }
 
-/* Recoloured symbolic icons, cached so tree rows do not re-render them. */
-public class IconCache : Object {
-    private HashTable<string, Gdk.Pixbuf?> cache = new HashTable<string, Gdk.Pixbuf?> (str_hash, str_equal);
-
-    public void clear () {
-        cache.remove_all ();
-    }
-
-    public new Gdk.Pixbuf? get (string name, string colour, int size = ICON_SIZE) {
-        var key = "%s|%s|%d".printf (name, colour, size);
-        if (cache.contains (key)) {
-            return cache.lookup (key);
-        }
-        Gdk.Pixbuf? pixbuf = null;
-        var display = Gdk.Display.get_default ();
-        var rgba = Gdk.RGBA ();
-        if (display != null && rgba.parse (colour)) {
-            var icon = Gtk.IconTheme.get_for_display (display).lookup_icon (name, null, size, 1,
-                                                                            Gtk.TextDirection.NONE, 0);
-            var snapshot = new Gtk.Snapshot ();
-            // Foreground, then the error, warning and success accents, which
-            // these icons have no use for.
-            icon.snapshot_symbolic (snapshot, size, size, { rgba, rgba, rgba, rgba });
-            var node = snapshot.to_node ();
-            if (node != null) {
-                var surface = new Cairo.ImageSurface (Cairo.Format.ARGB32, size, size);
-                var context = new Cairo.Context (surface);
-                node.draw (context);
-                surface.flush ();
-                pixbuf = Gdk.pixbuf_get_from_surface (surface, 0, 0, size, size);
-            }
-        }
-        cache.insert (key, pixbuf);
-        return pixbuf;
-    }
+/* An icon and what it is there to say, which is what colours it. */
+public struct Look {
+    public string name;
+    public string role;
 }
 
-private IconCache? shared_cache = null;
+private const string[] ROLES = {
+    "running", "paused", "pending", "io-error", "group", "failed", "stopped",
+};
 
-public IconCache shared () {
-    if (shared_cache == null) {
-        shared_cache = new IconCache ();
+/* The colours, for every icon show () has dressed. */
+public string build_css (bool dark) {
+    var css = new StringBuilder ();
+    foreach (unowned string role in ROLES) {
+        css.append_printf ("image.look-%s { color: %s; }\n", role, colour (role, dark));
     }
-    return shared_cache;
+    if (!dark) {
+        // The deep colours that show on white do not show on the selection.
+        css.append (".sidebar-tree > row:selected image { color: @theme_selected_fg_color; }\n");
+    }
+    return css.str;
+}
+
+/* Put a look on an image. */
+public void show (Gtk.Image image, Look look) {
+    string role;
+    switch (look.role) {
+    case "suspended":
+    case "prelaunch":
+        role = "paused";
+        break;
+    default:
+        role = look.role in ROLES ? look.role : "stopped";
+        break;
+    }
+    image.icon_name = look.name;
+    foreach (unowned string each in ROLES) {
+        if (each == role) {
+            image.add_css_class ("look-" + each);
+        } else {
+            image.remove_css_class ("look-" + each);
+        }
+    }
 }
 
 /* A node wears the structural colour unless it has dropped out of the
  * cluster: being up is furniture, not an event. */
-public Gdk.Pixbuf? node_icon (Node node, bool dark, int size = ICON_SIZE, IconCache? cache = null) {
-    var icons = cache ?? shared ();
-    var down = node.status != "online" && node.status != "unknown" && node.status != "";
-    return icons.get ("computer-symbolic", colour (down ? "failed" : "group", dark), size);
+public Look node_look (Node? node) {
+    var down = node != null && node.status != "online" && node.status != "unknown" && node.status != "";
+    return { "computer-symbolic", down ? "failed" : "group" };
 }
 
 /* The single source for what a guest looks like right now. */
-public Gdk.Pixbuf? guest_icon (Guest guest, bool dark, int size = ICON_SIZE, IconCache? cache = null) {
-    var icons = cache ?? shared ();
+public Look guest_look (Guest guest) {
     if (guest.template) {
-        return icons.get ("document-properties-symbolic", colour ("template", dark), size);
+        return { "document-properties-symbolic", "template" };
     }
-    return icons.get (status_icon_name (guest.status), colour (guest.status, dark), size);
+    return { status_icon_name (guest.status), guest.status };
 }
 
 }
@@ -138,6 +135,7 @@ public Gdk.Pixbuf? guest_icon (Guest guest, bool dark, int size = ICON_SIZE, Ico
  * the user's chosen browser. */
 namespace Proxima.Desktop {
 
+#if !WINDOWS
 private bool launch (string[] argv) {
     try {
         Process.spawn_async (null, argv, null, SpawnFlags.SEARCH_PATH, null, null);
@@ -147,6 +145,7 @@ private bool launch (string[] argv) {
         return false;
     }
 }
+#endif
 
 private bool gio_open (string uri, Gtk.Window? parent) {
     try {

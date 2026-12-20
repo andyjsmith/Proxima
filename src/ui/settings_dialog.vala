@@ -7,7 +7,7 @@ namespace Proxima {
 
 public const int[] CONSOLE_SCALES = { 100, 125, 150, 175, 200 };
 
-public class SettingsDialog : Gtk.Dialog {
+public class SettingsDialog : Ui.Dialog {
     private const Theme.Choice[] COLOR_MODES = {
         { "system", "Follow system" },
         { "light", "Light" },
@@ -36,14 +36,14 @@ public class SettingsDialog : Gtk.Dialog {
     private Config config;
     private bool loading = true;
     private GenericArray<Gtk.Widget> theme_widgets = new GenericArray<Gtk.Widget> ();
-    private Gtk.ComboBoxText hint_combo;
+    private Ui.Choice hint_combo;
     private bool hinting_ok;
     private HashTable<string, string> numeric = new HashTable<string, string> (str_hash, str_equal);
 
     public SettingsDialog (Gtk.Window? parent, Config config) {
-        Object (title: "Preferences", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Preferences", transient_for: parent, modal: true);
         this.config = config;
-        add_button ("Close", Gtk.ResponseType.CLOSE);
+        add_button ("Close", Ui.Answer.CLOSE);
         set_default_size (520, -1);
 
         var notebook = new Gtk.Notebook ();
@@ -85,16 +85,19 @@ public class SettingsDialog : Gtk.Dialog {
         var label = new Gtk.Label (text);
         label.xalign = 0;
         label.wrap = true;
+        // As narrow as it gets: GTK works out how tall a window must be from
+        // its narrowest, and a window opens shorter than that otherwise.
+        label.width_chars = int.min (text.char_count (), 60);
         label.add_css_class ("dim");
         return label;
     }
 
     /* `is_number` keeps a numeric setting numeric: a combo id is always a
      * string, and "150" in the settings file breaks the readers. */
-    private Gtk.ComboBoxText combo (Gtk.Grid grid, int row, string label, Theme.Choice[] choices, string key,
+    private Ui.Choice combo (Gtk.Grid grid, int row, string label, Theme.Choice[] choices, string key,
                                     string? tooltip = null, bool is_number = false) {
         grid.attach (Dialogs.key_label (label), 0, row, 1, 1);
-        var widget = new Gtk.ComboBoxText ();
+        var widget = new Ui.Choice ();
         foreach (var choice in choices) {
             widget.append (choice.key, choice.label);
         }

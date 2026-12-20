@@ -17,12 +17,12 @@ public class DatacenterWindow : Gtk.Window {
     private SimpleList log;
     private JsonValue options = JsonValue.new_object ();
     private Gtk.Entry keyboard;
-    private Gtk.ComboBoxText console_viewer;
+    private Ui.Choice console_viewer;
     private Gtk.Entry email_from;
     private Gtk.Entry mac_prefix;
-    private Gtk.ComboBoxText migration_type;
+    private Ui.Choice migration_type;
     private Gtk.Entry migration_network;
-    private Gtk.ComboBoxText ha_policy;
+    private Ui.Choice ha_policy;
     private Gtk.SpinButton next_lower;
     private Gtk.SpinButton next_upper;
     private Gtk.Entry tag_style;
@@ -130,8 +130,8 @@ public class DatacenterWindow : Gtk.Window {
 
     private Gtk.Widget backups_page () {
         jobs = new SimpleList ({ "Enabled", "Schedule", "Node", "Storage", "Selection", "Mode", "Next run", "Comment" },
-                               7, 2);
-        jobs.view.row_activated.connect (() => edit_job ());
+                               7);
+        jobs.table.activated.connect (() => edit_job ());
         var actions = row ({ button ("Add...", () => edit_job (true)), button ("Edit...", () => edit_job ()) },
                            { button ("Remove", remove_job, true) });
         return column ({ jobs, actions }, 0);
@@ -140,7 +140,7 @@ public class DatacenterWindow : Gtk.Window {
     private void load_jobs () {
         JsonValue[] rows = {};
         jobs.fetch ("backup-jobs", () => { rows = api.backup_jobs (); }, (problem) => {
-            jobs.store.clear ();
+            jobs.clear ();
             if (problem != null) {
                 say (problem, true);
                 return;
@@ -178,7 +178,7 @@ public class DatacenterWindow : Gtk.Window {
             }
         }
         var dialog = new BackupJobDialog (this, api, existing);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var data = dialog.form ();
             var id = existing != null ? existing.get_str ("id") : "";
             Background.run ("backup-job", () => {
@@ -208,11 +208,11 @@ public class DatacenterWindow : Gtk.Window {
 
     private Gtk.Widget pools_page () {
         pools = new SimpleList ({ "Pool", "Comment" }, 1);
-        pools.view.get_selection ().changed.connect (load_members);
-        members = new SimpleList ({ "Member", "Type", "Node" }, 0, 1);
+        pools.table.selection_changed.connect (load_members);
+        members = new SimpleList ({ "Member", "Type", "Node" }, 0);
         var add_pool = button ("Create...", () => {
-            var dialog = new Gtk.Dialog.with_buttons ("Create Pool", this, Gtk.DialogFlags.MODAL, "Cancel",
-                                                      Gtk.ResponseType.CANCEL, "Create", Gtk.ResponseType.OK);
+            var dialog = new Ui.Dialog.with_buttons ("Create Pool", this, "Cancel",
+                                                      Ui.Answer.CANCEL, "Create", Ui.Answer.OK);
             var grid = new FormGrid ();
             var name = new Gtk.Entry ();
             grid.add_row ("Name", name);
@@ -221,7 +221,7 @@ public class DatacenterWindow : Gtk.Window {
             Ui.pack (dialog.get_content_area (), grid, true);
             Theme.decorate (dialog);
             dialog.present ();
-            if (Ui.run (dialog) == Gtk.ResponseType.OK && name.text.strip () != "") {
+            if (Ui.run (dialog) == Ui.Answer.OK && name.text.strip () != "") {
                 var id = name.text.strip ();
                 var text = comment.text.strip ();
                 Background.run ("pool-add", () => { api.create_pool (id, text); }, reload_after ("Create pool", load_pools));
@@ -263,8 +263,8 @@ public class DatacenterWindow : Gtk.Window {
     private void load_pools () {
         JsonValue[] rows = {};
         pools.fetch ("pools", () => { rows = api.pool_list (); }, (problem) => {
-            pools.store.clear ();
-            members.store.clear ();
+            pools.clear ();
+            members.clear ();
             if (problem != null) {
                 say (problem, true);
                 return;
@@ -277,7 +277,7 @@ public class DatacenterWindow : Gtk.Window {
 
     private void load_members () {
         var pool = pools.selected ();
-        members.store.clear ();
+        members.clear ();
         if (pool == null) {
             return;
         }
@@ -286,7 +286,7 @@ public class DatacenterWindow : Gtk.Window {
             if (problem != null || pool != pools.selected ()) {
                 return;
             }
-            members.store.clear ();
+            members.clear ();
             foreach (var member in info.get_array ("members").items ()) {
                 var type = member.get_str ("type");
                 var id = type == "storage" ? member.get_str ("storage") : member.get_int ("vmid").to_string ();
@@ -301,8 +301,8 @@ public class DatacenterWindow : Gtk.Window {
         if (pool == null) {
             return;
         }
-        var dialog = new Gtk.Dialog.with_buttons ("Add to %s".printf (pool), this, Gtk.DialogFlags.MODAL, "Cancel",
-                                                  Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK);
+        var dialog = new Ui.Dialog.with_buttons ("Add to %s".printf (pool), this, "Cancel",
+                                                  Ui.Answer.CANCEL, "Add", Ui.Answer.OK);
         var grid = new FormGrid ();
         var vms = new Gtk.Entry ();
         vms.placeholder_text = "100, 101, 205";
@@ -314,7 +314,7 @@ public class DatacenterWindow : Gtk.Window {
         Ui.pack (dialog.get_content_area (), grid, true);
         Theme.decorate (dialog);
         dialog.present ();
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             string[] ids = {};
             foreach (var part in vms.text.replace (" ", ",").split (",")) {
                 if (part.strip () != "") {
@@ -342,7 +342,7 @@ public class DatacenterWindow : Gtk.Window {
                                "Comment" }, 6);
         var add = button ("Add...", () => edit_ha (null));
         var edit = button ("Edit...", () => edit_ha (ha.selected ()));
-        ha.view.row_activated.connect (() => edit_ha (ha.selected ()));
+        ha.table.activated.connect (() => edit_ha (ha.selected ()));
         var remove = button ("Remove", () => {
             var sid = ha.selected ();
             if (sid == null || !Dialogs.confirm (this, "Remove", "Take %s out of HA management?".printf (sid))) {
@@ -368,7 +368,7 @@ public class DatacenterWindow : Gtk.Window {
             } catch (ApiError e) {
             }
         }, (problem) => {
-            ha.store.clear ();
+            ha.clear ();
             if (problem != null) {
                 say ("HA: %s".printf (problem), true);
                 return;
@@ -392,15 +392,13 @@ public class DatacenterWindow : Gtk.Window {
     private void edit_ha (string? sid) {
         string state = "started", restart = "1", relocate = "1", comment = "";
         if (sid != null) {
-            Gtk.TreeModel model;
-            Gtk.TreeIter iter;
-            if (ha.view.get_selection ().get_selected (out model, out iter)) {
-                model.get (iter, 1, out state, 4, out restart, 5, out relocate, 6, out comment);
-            }
+            state = ha.selected (1) ?? state;
+            restart = ha.selected (4) ?? restart;
+            relocate = ha.selected (5) ?? relocate;
+            comment = ha.selected (6) ?? comment;
         }
-        var dialog = new Gtk.Dialog.with_buttons (sid == null ? "Add HA Resource" : "Edit %s".printf (sid), this,
-                                                  Gtk.DialogFlags.MODAL, "Cancel", Gtk.ResponseType.CANCEL,
-                                                  sid == null ? "Add" : "Save", Gtk.ResponseType.OK);
+        var dialog = new Ui.Dialog.with_buttons (sid == null ? "Add HA Resource" : "Edit %s".printf (sid), this, "Cancel", Ui.Answer.CANCEL,
+                                                  sid == null ? "Add" : "Save", Ui.Answer.OK);
         var grid = new FormGrid ();
         var id_entry = new Gtk.Entry ();
         id_entry.placeholder_text = "100";
@@ -421,7 +419,7 @@ public class DatacenterWindow : Gtk.Window {
         Ui.pack (dialog.get_content_area (), grid, true);
         Theme.decorate (dialog);
         dialog.present ();
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var new_state = state_combo.active_id ?? "started";
             var max_restart = (int) restart_spin.value;
             var max_relocate = (int) relocate_spin.value;
@@ -601,7 +599,7 @@ public class DatacenterWindow : Gtk.Window {
     private void load_log () {
         JsonValue[] rows = {};
         log.fetch ("cluster-log", () => { rows = api.cluster_log (300); }, (problem) => {
-            log.store.clear ();
+            log.clear ();
             if (problem != null) {
                 return;
             }
@@ -615,17 +613,17 @@ public class DatacenterWindow : Gtk.Window {
 }
 
 /* A scheduled backup job. */
-public class BackupJobDialog : Gtk.Dialog {
+public class BackupJobDialog : Ui.Dialog {
     private JsonValue? existing;
     private Gtk.CheckButton enabled;
     private Gtk.Entry schedule;
     private Gtk.Entry node_entry;
-    private Gtk.ComboBoxText storage;
-    private Gtk.ComboBoxText selection;
+    private Ui.EntryChoice storage;
+    private Ui.Choice selection;
     private Gtk.Entry vmids;
     private Gtk.Entry pool;
-    private Gtk.ComboBoxText mode;
-    private Gtk.ComboBoxText compress;
+    private Ui.Choice mode;
+    private Ui.Choice compress;
     private Gtk.Entry notes;
     private Gtk.Entry comment;
     private Gtk.CheckButton own_retention;
@@ -633,12 +631,11 @@ public class BackupJobDialog : Gtk.Dialog {
     private Gtk.Widget ok;
 
     public BackupJobDialog (Gtk.Window parent, ProxmoxApi api, JsonValue? existing) {
-        Object (title: existing == null ? "Add Backup Job" : "Edit Backup Job", transient_for: parent, modal: true,
-                use_header_bar: 0);
+        Object (title: existing == null ? "Add Backup Job" : "Edit Backup Job", transient_for: parent, modal: true);
         this.existing = existing;
         set_default_size (540, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok = add_button (existing == null ? "Add" : "Save", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok = add_button (existing == null ? "Add" : "Save", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         enabled = new Gtk.CheckButton.with_label ("Enabled");
@@ -650,9 +647,9 @@ public class BackupJobDialog : Gtk.Dialog {
             schedule.text = "21:00";
         }
         node_entry = text (grid, "Node", "node", "all nodes", "Only guests on this node");
-        storage = new Gtk.ComboBoxText.with_entry ();
-        ((Gtk.Entry) storage.get_child ()).text = value_of ("storage");
-        ((Gtk.Entry) storage.get_child ()).changed.connect (validate);
+        storage = new Ui.EntryChoice ();
+        storage.entry.text = value_of ("storage");
+        storage.entry.changed.connect (validate);
         grid.add_row ("Storage", storage);
         selection = Forms.choices ({
             { "all", "All guests" }, { "include", "These guests" }, { "exclude", "All except these" },
@@ -732,7 +729,7 @@ public class BackupJobDialog : Gtk.Dialog {
         foreach (var spin in keep) {
             spin.sensitive = own_retention.active;
         }
-        var good = schedule.text.strip () != "" && ((Gtk.Entry) storage.get_child ()).text.strip () != "";
+        var good = schedule.text.strip () != "" && storage.entry.text.strip () != "";
         if (vmids.sensitive && vmids.text.strip () == "") {
             good = false;
         }
@@ -747,7 +744,7 @@ public class BackupJobDialog : Gtk.Dialog {
         string[] cleared = {};
         data.add_int ("enabled", enabled.active ? 1 : 0);
         data.add ("schedule", schedule.text.strip ());
-        data.add ("storage", ((Gtk.Entry) storage.get_child ()).text.strip ());
+        data.add ("storage", storage.entry.text.strip ());
         var node = node_entry.text.strip ();
         if (node != "") {
             data.add ("node", node);

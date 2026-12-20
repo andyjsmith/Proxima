@@ -4,7 +4,7 @@
  * paneds around them exist from the start, and splitting only shows and
  * hides them.
  *
- *     root (horizontal)
+ *     halves (horizontal)
  *     +- left  (vertical): pane 0 over pane 2
  *     +- right (vertical): pane 1 over pane 3
  *
@@ -47,7 +47,7 @@ public class SplitView : Gtk.Box {
     public Gtk.Notebook active;
     private Gtk.Paned left;
     private Gtk.Paned right;
-    private Gtk.Paned root;
+    private Gtk.Paned halves;
     private bool suppress;
     private Gtk.GestureClick click_gesture;
 
@@ -81,18 +81,18 @@ public class SplitView : Gtk.Box {
         right.resize_end_child = true;
         right.shrink_end_child = false;
         right.visible = false;
-        root = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
-        root.start_child = left;
-        root.resize_start_child = true;
-        root.shrink_start_child = false;
-        root.end_child = right;
-        root.resize_end_child = true;
-        root.shrink_end_child = false;
-        Ui.pack (this, root, true);
+        halves = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
+        halves.start_child = left;
+        halves.resize_start_child = true;
+        halves.shrink_start_child = false;
+        halves.end_child = right;
+        halves.resize_end_child = true;
+        halves.shrink_end_child = false;
+        Ui.pack (this, halves, true);
 
         // Pane 0 is where consoles land, so it shows at rest.
-        left.show ();
-        notebooks[0].show ();
+        left.visible = true;
+        notebooks[0].visible = true;
         active = notebooks[0];
 
         // One capture-phase gesture for the whole view: a gesture per
@@ -223,10 +223,10 @@ public class SplitView : Gtk.Box {
 
     /* Give a pane that has just appeared half of what it splits. */
     private void place_dividers () {
-        var width = int.max (root.get_width (), 400);
+        var width = int.max (halves.get_width (), 400);
         var height = int.max (left.get_height (), 300);
         if (right.visible) {
-            root.position = width / 2;
+            halves.position = width / 2;
         }
         if (notebooks[0].visible && notebooks[2].visible) {
             left.position = height / 2;
@@ -339,10 +339,10 @@ public class SplitView : Gtk.Box {
 
     /* Make a page and its pane visible. */
     private void present (Gtk.Notebook notebook, Gtk.Widget page) {
-        notebook.show ();
+        notebook.visible = true;
         for (int i = 0; i < MAX_PANES; i++) {
             if (notebooks[i] == notebook) {
-                paned_of (i).show ();
+                paned_of (i).visible = true;
             }
         }
     }
@@ -378,7 +378,7 @@ public class SplitView : Gtk.Box {
     }
 
     /* Add a page to a pane -- the active one unless told otherwise. */
-    public int append (Gtk.Widget page, Gtk.Widget label, Gtk.Notebook? notebook = null) {
+    public int add_page (Gtk.Widget page, Gtk.Widget label, Gtk.Notebook? notebook = null) {
         var target = notebook ?? active ?? primary;
         var index = target.append_page (page, label);
         target.set_tab_reorderable (page, true);

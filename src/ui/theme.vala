@@ -13,11 +13,6 @@ namespace Proxima.Theme {
 // What GTK 4 calls its own theme, which is Adwaita.
 public const string THEME_NAME = "Default";
 
-// Tree row padding comes from cell renderer padding, not CSS, so it does
-// not come back on its own when the stylesheet is dropped.
-public const int COMPACT_ROW_YPAD = 1;
-public const int NATIVE_ROW_YPAD = 2;
-
 private const string COMPACT_CSS = """
 * { font-size: 12px; }
 
@@ -26,7 +21,10 @@ button            { min-height: 0; min-width: 0; padding: 3px 10px; }
  * background, so one that is pressed in still looks it. */
 button.flat:hover { background-image: image(alpha(currentColor, 0.12)); }
 entry             { min-height: 0; padding: 3px 6px; }
-combobox button   { padding: 2px 6px; }
+dropdown > button { padding: 3px 8px; }
+dropdown > popover.menu listview > row { min-height: 0; padding: 4px 8px; }
+popover.menu listview { background: none; }
+popover.menu listview > row { min-height: 0; padding: 4px 8px; border-radius: 4px; }
 spinbutton        { min-height: 0; }
 spinbutton > text { min-height: 0; padding: 3px 6px; }
 spinbutton > button { min-height: 0; padding: 2px 8px; }
@@ -35,9 +33,28 @@ notebook > header                     { min-height: 0; padding: 0; }
 notebook > header > tabs              { min-height: 4px; }
 notebook > header > tabs > tab        { min-height: 0; padding: 4px 12px; }
 
-infobar button + button               { margin-left: 6px; }
-.dialog-action-box                    { padding: 4px 8px 8px 8px; }
-.dialog-action-area                   { border-spacing: 6px; margin: 0; padding: 0; }
+.dialog-buttons                       { padding: 4px 8px 8px 8px; }
+.dialog-buttons > button              { min-width: 60px; }
+.message-heading                      { font-size: 14px; font-weight: bold; }
+.notice                               { padding: 6px 10px; margin-bottom: 6px; border-radius: 6px;
+                                        background-color: alpha(@theme_selected_bg_color, 0.25); }
+
+columnview > header > button          { min-height: 0; padding: 3px 8px; }
+columnview.data-table > listview > row > cell { min-height: 0; padding: 3px 8px; }
+columnview.data-table checkbutton     { min-height: 0; padding: 0; }
+.sidebar-tree > row                   { min-height: 0; padding: 1px 4px; }
+.sidebar-tree > row:selected,
+columnview.data-table > listview > row:selected { background-color: @theme_selected_bg_color;
+                                        color: @theme_selected_fg_color; }
+columnview.data-table > listview > row:selected progressbar { color: inherit; }
+columnview.data-table > listview > row:selected progressbar > trough { background-color: alpha(currentColor, 0.3); }
+columnview.data-table > listview > row:selected progressbar > trough > progress { background-color: currentColor;
+                                        border-color: currentColor; }
+treeexpander > indent                 { min-width: 16px; }
+.sidebar-tree entry.rename            { min-height: 0; padding: 0 4px; }
+
+.table-bar                            { min-width: 130px; }
+.table-bar > text                     { font-size: 11px; }
 
 headerbar         { min-height: 34px; padding: 0 4px; }
 headerbar button  { min-height: 24px; }
@@ -139,6 +156,12 @@ window.fullscreen notebook.frame { border: none; }
                                  "Consolas", monospace; }
 """;
 
+/* What a theme has no word for, so it is there whichever is in charge. */
+private const string OWN_CSS = """
+.drag-label { padding: 3px 8px; color: @theme_selected_fg_color; background-color: @theme_selected_bg_color; }
+.sidebar-tree > row.drop-here { background-color: alpha(@theme_selected_bg_color, 0.45); }
+""";
+
 private const string DARK_CSS = """
 .status-running { color: #57e389; }
 .status-paused  { color: #f8e45c; }
@@ -167,18 +190,6 @@ private void remember (Gtk.Settings settings) {
     remembered = true;
     settings.get ("gtk-theme-name", out original_theme,
                   "gtk-application-prefer-dark-theme", out original_prefer_dark);
-}
-
-public int current_row_ypad () {
-    return system_now ? NATIVE_ROW_YPAD : COMPACT_ROW_YPAD;
-}
-
-public bool system_theme_active () {
-    return system_now;
-}
-
-public bool current_dark () {
-    return dark_now;
 }
 
 // -- system dark mode ----------------------------------------------------
@@ -308,6 +319,7 @@ public class DarkModeWatcher : Object {
 private delegate void Thunk ();
 
 public void keep_active (Gtk.Window window) {
+    Platform.follow_maximized (window);
     var queued = false;
     var dead = false;
 
@@ -464,7 +476,7 @@ public bool apply (Config config) {
 
     system_now = config.get_bool ("use_system_theme");
     if (system_now) {
-        dark_now = system_prefers_dark () == 1;
+        dark_now = system_prefers_dark () == 1 || original_prefer_dark;
     } else {
         var mode = config.get_string ("color_mode");
         dark_now = resolve_dark (mode == "" ? "system" : mode);
@@ -472,23 +484,27 @@ public bool apply (Config config) {
 
     if (providers != null) {
         foreach (var existing in providers) {
-            Gtk.StyleContext.remove_provider_for_display (display, existing);
+            Platform.remove_style (display, existing);
         }
     }
     providers = {};
 
     if (system_now) {
         settings.set ("gtk-theme-name", original_theme,
-                      "gtk-application-prefer-dark-theme", original_prefer_dark);
+                      "gtk-application-prefer-dark-theme", dark_now);
         restore_font_options ();
     } else {
         settings.set ("gtk-theme-name", THEME_NAME, "gtk-application-prefer-dark-theme", dark_now);
         var provider = new Gtk.CssProvider ();
         provider.load_from_string (build_css (dark_now));
-        Gtk.StyleContext.add_provider_for_display (display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        Platform.add_style (display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
         providers += provider;
         apply_font_options (config);
     }
+    var own = new Gtk.CssProvider ();
+    own.load_from_string (OWN_CSS + Icons.build_css (dark_now));
+    Platform.add_style (display, own, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+    providers += own;
 
     decorate_all ();
     return dark_now;

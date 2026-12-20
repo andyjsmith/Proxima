@@ -5,23 +5,21 @@ namespace Proxima {
 namespace Dialogs {
     /* A yes/no question whose yes button carries the action's own name. */
     public bool confirm (Gtk.Window? parent, string title, string message) {
-        var dialog = new Gtk.MessageDialog (parent, Gtk.DialogFlags.MODAL, Gtk.MessageType.QUESTION,
-                                            Gtk.ButtonsType.NONE, "%s", title);
-        dialog.format_secondary_text ("%s", message);
-        dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = dialog.add_button (title, Gtk.ResponseType.OK);
+        var dialog = new Ui.MessageDialog (parent, title, message);
+        dialog.add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = dialog.add_button (title, Ui.Answer.OK);
         ok.add_css_class ("destructive-action");
-        dialog.set_default_response (Gtk.ResponseType.CANCEL);
+        dialog.set_default_response (Ui.Answer.CANCEL);
         Theme.decorate (dialog);
         var response = Ui.run (dialog);
         dialog.destroy ();
-        return response == Gtk.ResponseType.OK;
+        return response == Ui.Answer.OK;
     }
 
     public void error (Gtk.Window? parent, string title, string message) {
-        var dialog = new Gtk.MessageDialog (parent, Gtk.DialogFlags.MODAL, Gtk.MessageType.ERROR,
-                                            Gtk.ButtonsType.CLOSE, "%s", title);
-        dialog.format_secondary_text ("%s", message);
+        var dialog = new Ui.MessageDialog (parent, title, message, "dialog-error-symbolic");
+        dialog.add_button ("Close", Ui.Answer.CLOSE);
+        dialog.set_default_response (Ui.Answer.CLOSE);
         Theme.decorate (dialog);
         Ui.run (dialog);
         dialog.destroy ();
@@ -44,17 +42,17 @@ namespace Dialogs {
 }
 
 /* Name, description, and whether to include guest RAM. */
-public class TakeSnapshotDialog : Gtk.Dialog {
+public class TakeSnapshotDialog : Ui.Dialog {
     private Gtk.Entry name_entry;
     private Gtk.Entry description;
     private Gtk.CheckButton vmstate;
 
     public TakeSnapshotDialog (Gtk.Window? parent, Guest guest) {
-        Object (title: "Take Snapshot", transient_for: parent, modal: true, use_header_bar: 0);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var take = add_button ("Take Snapshot", Gtk.ResponseType.OK);
+        Object (title: "Take Snapshot", transient_for: parent, modal: true);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var take = add_button ("Take Snapshot", Ui.Answer.OK);
         take.add_css_class ("suggested-action");
-        set_default_response (Gtk.ResponseType.OK);
+        set_default_response (Ui.Answer.OK);
         set_default_size (420, -1);
 
         var content = get_content_area ();
@@ -164,8 +162,7 @@ private GenericArray<SnapshotNode> build_level (GenericArray<JsonValue> items,
 }
 
 /* Show the snapshot tree and act on the selected snapshot. */
-public class SnapshotManager : Gtk.Dialog {
-    private enum Col { NAME, TIME, DESC, REAL }
+public class SnapshotManager : Ui.Dialog {
     private delegate JsonValue? ApiCall () throws ApiError;
 
     public signal void changed ();
@@ -173,44 +170,30 @@ public class SnapshotManager : Gtk.Dialog {
     private ProxmoxApi api;
     private Guest guest;
     private bool busy;
-    private Gtk.TreeStore store;
-    private Gtk.TreeView view;
+    private Ui.Table table = new Ui.Table (false, true);
     private Gtk.Button take_button;
     private Gtk.Button rollback_button;
     private Gtk.Button delete_button;
     private Gtk.Label message;
 
     public SnapshotManager (Gtk.Window? parent, ProxmoxApi api, Guest guest) {
-        Object (title: "Snapshots - %s".printf (guest.name), transient_for: parent, modal: true,
-                use_header_bar: 0);
+        Object (title: "Snapshots - %s".printf (guest.name), transient_for: parent, modal: true);
         this.api = api;
         this.guest = guest;
-        add_button ("Close", Gtk.ResponseType.CLOSE);
+        add_button ("Close", Ui.Answer.CLOSE);
         set_default_size (560, 340);
 
         var content = get_content_area ();
         content.spacing = 6;
         Ui.border (content, 10);
 
-        // REAL marks rows that are snapshots, as opposed to the synthetic
-        // "NOW" leaf showing where the live state hangs off the history.
-        store = new Gtk.TreeStore (4, typeof (string), typeof (string), typeof (string), typeof (bool));
-        view = new Gtk.TreeView.with_model (store);
-        view.enable_tree_lines = true;
-        string[] titles = { "Name", "Taken", "Description" };
-        for (int i = 0; i < titles.length; i++) {
-            var renderer = new Gtk.CellRendererText ();
-            renderer.ypad = 1;
-            var column = new Gtk.TreeViewColumn.with_attributes (titles[i], renderer, "text", i);
-            column.resizable = true;
-            view.append_column (column);
-        }
-        view.get_selection ().changed.connect (update_buttons);
-
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
-        scroll.child = view;
-        Ui.pack (content, scroll, true);
+        // A row that is "on" is a snapshot, as opposed to the synthetic "NOW"
+        // leaf showing where the live state hangs off the history.
+        table.add_text ("Name", 0);
+        table.add_text ("Taken", 1);
+        table.add_text ("Description", 2, true);
+        table.selection_changed.connect (update_buttons);
+        Ui.pack (content, table.scrolled (), true);
 
         var buttons = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         take_button = new Gtk.Button.with_label ("Take");
@@ -255,25 +238,23 @@ public class SnapshotManager : Gtk.Dialog {
         });
     }
 
-    private void add_nodes (Gtk.TreeIter? parent, GenericArray<SnapshotNode> nodes) {
+    private void add_nodes (GLib.ListStore into, GenericArray<SnapshotNode> nodes) {
         foreach (var item in nodes.data) {
             var name = item.row.get_str ("name", "?");
             var current = name == "current";
-            Gtk.TreeIter iter;
-            store.append (out iter, parent);
-            store.set (iter,
-                       Col.NAME, current ? "NOW" : name,
-                       Col.TIME, current ? "" : Dialogs.timestamp (item.row.get_int ("snaptime")),
-                       Col.DESC, current ? "You are here" : item.row.get_str ("description"),
-                       Col.REAL, !current, -1);
-            add_nodes (iter, item.children);
+            var row = new Ui.Row ({ current ? "NOW" : name,
+                                    current ? "" : Dialogs.timestamp (item.row.get_int ("snaptime")),
+                                    current ? "You are here" : item.row.get_str ("description") });
+            row.on = !current;
+            // Its own rows first: a row is asked for them as it is added.
+            add_nodes (row.inner, item.children);
+            into.append (row);
         }
     }
 
     private void populate (JsonValue[] rows) {
-        store.clear ();
-        add_nodes (null, build_snapshot_tree (rows));
-        view.expand_all ();
+        table.clear ();
+        add_nodes (table.rows, build_snapshot_tree (rows));
         int real = 0;
         foreach (var row in rows) {
             if (row.get_str ("name") != "current") {
@@ -290,15 +271,8 @@ public class SnapshotManager : Gtk.Dialog {
 
     /* The selected snapshot's name, or null on NOW or nothing. */
     public string? selected () {
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!view.get_selection ().get_selected (out model, out iter)) {
-            return null;
-        }
-        bool real;
-        string name;
-        model.get (iter, Col.REAL, out real, Col.NAME, out name);
-        return real ? name : null;
+        var row = table.selected ();
+        return row != null && row.on ? row.cell (0) : null;
     }
 
     private void set_busy (bool value, string text = "") {
@@ -323,7 +297,7 @@ public class SnapshotManager : Gtk.Dialog {
         var text = dialog.snapshot_description;
         var ram = dialog.include_ram;
         dialog.destroy ();
-        if (response != Gtk.ResponseType.OK || name == "") {
+        if (response != Ui.Answer.OK || name == "") {
             return;
         }
         run_task ("Creating snapshot",

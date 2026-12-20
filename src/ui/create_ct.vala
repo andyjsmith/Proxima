@@ -11,7 +11,7 @@ public class CreateCtDialog : Wizard {
     private NodePicker node_picker;
     private Gtk.Entry vmid_entry;
     private Gtk.Entry hostname_entry;
-    private Gtk.ComboBoxText pool_combo;
+    private Ui.Choice pool_combo;
     private Gtk.Entry tags_entry;
     private Gtk.CheckButton unprivileged_check;
     private Gtk.CheckButton nesting_check;
@@ -31,10 +31,10 @@ public class CreateCtDialog : Wizard {
     private Gtk.SpinButton swap_spin;
 
     private NicForm nic;
-    private Gtk.ComboBoxText ipv4_mode;
+    private Ui.Choice ipv4_mode;
     private Gtk.Entry ipv4_entry;
     private Gtk.Entry gw4_entry;
-    private Gtk.ComboBoxText ipv6_mode;
+    private Ui.Choice ipv6_mode;
     private Gtk.Entry ipv6_entry;
     private Gtk.Entry gw6_entry;
     private Gtk.Entry domain_entry;
@@ -44,7 +44,7 @@ public class CreateCtDialog : Wizard {
     private Gtk.CheckButton start_check;
 
     public CreateCtDialog (Gtk.Window? parent, ProxmoxApi api, string node) {
-        Object (title: "Create: LXC Container", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Create: LXC Container", transient_for: parent, modal: true);
         this.api = api;
         build (720, 540);
         node_picker = new NodePicker (api, node);
@@ -76,7 +76,7 @@ public class CreateCtDialog : Wizard {
         hostname_entry = new Gtk.Entry ();
         hostname_entry.changed.connect (sync);
         grid.add_row ("Hostname", hostname_entry);
-        pool_combo = new Gtk.ComboBoxText ();
+        pool_combo = new Ui.Choice ();
         pool_combo.append ("", "None");
         pool_combo.active_id = "";
         grid.add_row ("Resource pool", pool_combo);
@@ -213,26 +213,18 @@ public class CreateCtDialog : Wizard {
     }
 
     private void load_key_file () {
-        var chooser = new Gtk.FileChooserNative ("SSH Public Key", this, Gtk.FileChooserAction.OPEN, "Load", "Cancel");
         var ssh = Path.build_filename (Environment.get_home_dir (), ".ssh");
-        if (FileUtils.test (ssh, FileTest.IS_DIR)) {
-            try {
-                chooser.set_current_folder (File.new_for_path (ssh));
-            } catch (Error e) {
-                debug ("folder not preselected: %s", e.message);
-            }
-        }
-        if (Ui.run_native (chooser) == Gtk.ResponseType.ACCEPT) {
+        var path = Ui.Files.open (this, "SSH Public Key", "Load", ssh);
+        if (path != null) {
             try {
                 string text;
-                FileUtils.get_contents (Ui.chosen_path (chooser), out text);
+                FileUtils.get_contents (path, out text);
                 var existing = keys_view.buffer.text.strip ();
                 keys_view.buffer.text = existing != "" ? existing + "\n" + text.strip () : text.strip ();
             } catch (FileError e) {
                 Forms.say (message, e.message);
             }
         }
-        chooser.destroy ();
     }
 
     private void load_for_node () {
@@ -248,6 +240,9 @@ public class CreateCtDialog : Wizard {
     private void load_nextid () {
         int64 vmid = -1;
         Background.run ("nextid", () => { vmid = api.next_vmid (); }, (problem) => {
+            if (problem != null) {
+                warning ("no free container ID: %s", problem);
+            }
             if (vmid > 0 && vmid_entry.text.strip () == "") {
                 vmid_entry.text = vmid.to_string ();
             }

@@ -7,7 +7,6 @@
 namespace Proxima {
 
 public class TaskFeed : Gtk.Box {
-    private enum Col { START, END, SERVER, NODE, USER, DESC, STATUS, UPID }
     public const string RUNNING = "running";
 
     public signal void closed ();
@@ -17,8 +16,7 @@ public class TaskFeed : Gtk.Box {
     private uint source;
     private bool busy;
     private Gtk.Label title_label;
-    private Gtk.ListStore store;
-    private Gtk.TreeView view;
+    private Ui.Table table = new Ui.Table ();   // ..., and the task's ID
 
     public TaskFeed (ConnectionManager connections, uint interval = 5) {
         Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
@@ -39,45 +37,26 @@ public class TaskFeed : Gtk.Box {
         Ui.pack (header, close_button);
         Ui.pack (this, header);
 
-        store = new Gtk.ListStore (8, typeof (string), typeof (string), typeof (string), typeof (string),
-                                   typeof (string), typeof (string), typeof (string), typeof (string));
-        view = new Gtk.TreeView.with_model (store);
-        view.enable_search = false;
-        // Only the description ellipsizes: an ellipsizing renderer reports a
-        // minimum width of almost nothing, which collapsed every column.
-        string[] titles = { "Start", "End", "Server", "Node", "User" };
+        string[] titles = { "Start", "End", "Server", "Node", "User", "Description", "Status" };
         for (int i = 0; i < titles.length; i++) {
-            add_column (titles[i], i, false);
+            table.add_text (titles[i], i, i == 5);
         }
-        var description = add_column ("Description", Col.DESC, true);
-        description.expand = true;
-        description.min_width = 160;
-        add_column ("Status", Col.STATUS, false);
-        view.row_activated.connect (on_row_activated);
+        table.activated.connect ((row) => {
+            if (row.cell (7) != "" && row.cell (3) != "") {
+                show_log (row.cell (3), row.cell (7), row.cell (5), row.cell (2));
+            }
+        });
 
         var scroll = new Gtk.ScrolledWindow ();
-        scroll.set_policy (Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC);
         scroll.set_size_request (-1, 170);
-        scroll.child = view;
+        scroll.child = table.view;
         Ui.pack (this, scroll, true);
-    }
-
-    private Gtk.TreeViewColumn add_column (string title, int index, bool ellipsize) {
-        var renderer = new Gtk.CellRendererText ();
-        renderer.ypad = 1;
-        if (ellipsize) {
-            renderer.ellipsize = Pango.EllipsizeMode.END;
-        }
-        var column = new Gtk.TreeViewColumn.with_attributes (title, renderer, "text", index);
-        column.resizable = true;
-        view.append_column (column);
-        return column;
     }
 
     // -- visibility ------------------------------------------------------
 
     public void open () {
-        show ();
+        visible = true;
         refresh ();
         if (source == 0) {
             source = Timeout.add_seconds (interval, tick);
@@ -85,7 +64,7 @@ public class TaskFeed : Gtk.Box {
     }
 
     public void close () {
-        hide ();
+        visible = false;
         stop ();
         closed ();
     }
@@ -194,7 +173,7 @@ public class TaskFeed : Gtk.Box {
 
     private void populate (GenericArray<TaskRow> rows) {
         busy = false;
-        store.clear ();
+        Ui.Row[] shown = {};
         int running = 0;
         rows.foreach ((item) => {
             var row = item.row;
@@ -202,35 +181,15 @@ public class TaskFeed : Gtk.Box {
             if (state == RUNNING) {
                 running++;
             }
-            Gtk.TreeIter iter;
-            store.append (out iter);
-            store.set (iter,
-                       Col.START, clock (row, "starttime"),
-                       Col.END, clock (row, "endtime"),
-                       Col.SERVER, item.server,
-                       Col.NODE, row.get_str ("node"),
-                       Col.USER, row.get_str ("user"),
-                       Col.DESC, describe (row),
-                       Col.STATUS, state,
-                       Col.UPID, row.get_str ("upid"), -1);
+            shown += new Ui.Row ({ clock (row, "starttime"), clock (row, "endtime"), item.server,
+                                   row.get_str ("node"), row.get_str ("user"), describe (row), state,
+                                   row.get_str ("upid") });
         });
+        table.replace (shown);
         title_label.label = running > 0 ? "Tasks (%d running)".printf (running) : "Tasks";
     }
 
     // -- task log --------------------------------------------------------
-
-    private void on_row_activated (Gtk.TreePath path, Gtk.TreeViewColumn? column) {
-        Gtk.TreeIter iter;
-        if (!store.get_iter (out iter, path)) {
-            return;
-        }
-        string upid, node, desc, server;
-        store.get (iter, Col.UPID, out upid, Col.NODE, out node, Col.DESC, out desc, Col.SERVER, out server);
-        if (upid == null || upid == "" || node == null || node == "") {
-            return;
-        }
-        show_log (node, upid, desc, server);
-    }
 
     private ProxmoxApi? api_for_server (string server) {
         foreach (var connection in connections.connected ()) {
@@ -242,7 +201,7 @@ public class TaskFeed : Gtk.Box {
     }
 
     private void show_log (string node, string upid, string title, string server) {
-        var window = new Gtk.Dialog ();
+        var window = new Ui.Dialog ();
         window.title = "Task log - %s".printf (title);
         window.transient_for = Ui.window_of (this);
         window.modal = true;
@@ -250,7 +209,7 @@ public class TaskFeed : Gtk.Box {
         // Proxmox VE 9.2's own task viewer offers a Download button.
         var save = window.add_button ("Save...", RESPONSE_SAVE);
         save.sensitive = false;
-        window.add_button ("Close", Gtk.ResponseType.CLOSE);
+        window.add_button ("Close", Ui.Answer.CLOSE);
         window.set_default_size (720, 420);
 
         var buffer = new Gtk.TextBuffer (null);
@@ -322,18 +281,14 @@ public class TaskFeed : Gtk.Box {
     }
 
     private static void save_task_log (Gtk.Window parent, string upid, string text) {
-        var chooser = new Gtk.FileChooserNative ("Save task log", parent, Gtk.FileChooserAction.SAVE,
-                                                 "Save", "Cancel");
-        chooser.set_current_name (task_log_filename (upid));
-        if (Ui.run_native (chooser) == Gtk.ResponseType.ACCEPT) {
-            var path = Ui.chosen_path (chooser);
+        var path = Ui.Files.save (parent, "Save Task Log", task_log_filename (upid));
+        if (path != null) {
             try {
                 FileUtils.set_contents (path, text.chomp () + "\n");
             } catch (FileError e) {
                 Dialogs.error (parent, "Could not save the task log", e.message);
             }
         }
-        chooser.destroy ();
     }
 }
 

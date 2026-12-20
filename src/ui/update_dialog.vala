@@ -2,7 +2,7 @@
 
 namespace Proxima {
 
-public class UpdateDialog : Gtk.Dialog {
+public class UpdateDialog : Ui.Dialog {
     public const int DOWNLOAD = 1;
     public const int LATER = 2;
 
@@ -13,7 +13,7 @@ public class UpdateDialog : Gtk.Dialog {
     private Gtk.CheckButton remember;
 
     public UpdateDialog (Gtk.Window? parent, Update.Release release, string current_version) {
-        Object (title: "Update Available", transient_for: parent, use_header_bar: 0);
+        Object (title: "Update Available", transient_for: parent);
         this.release = release;
         add_button ("Not Now", LATER);
         var download = add_button ("Download", DOWNLOAD);

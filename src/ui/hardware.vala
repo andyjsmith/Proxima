@@ -7,14 +7,13 @@
 
 namespace Proxima {
 
-public class HardwareDialog : Gtk.Dialog {
+public class HardwareDialog : Ui.Dialog {
     private Busy busy;
     private MainWindow main;
     private ProxmoxApi api;
     private Guest guest;
     private JsonValue config = JsonValue.new_object ();
-    private Gtk.ListStore store;   // key, device label, description, kind (int, -1 for non-drive)
-    private Gtk.TreeView view;
+    private Ui.Table table = new Ui.Table ();   // device, description, and the key
     private Gtk.Label status;
     private Gtk.Button edit_button;
     private Gtk.Button resize_button;
@@ -24,27 +23,18 @@ public class HardwareDialog : Gtk.Dialog {
     private string kind;
 
     public HardwareDialog (MainWindow main, ProxmoxApi api, Guest guest) {
-        Object (title: "Hardware - %s".printf (guest.label), transient_for: main, modal: true, use_header_bar: 0);
+        Object (title: "Hardware - %s".printf (guest.label), transient_for: main, modal: true);
         this.main = main;
         this.api = api;
         this.guest = guest;
         this.kind = guest.kind;
         set_default_size (760, 460);
-        add_button ("Close", Gtk.ResponseType.CLOSE);
+        add_button ("Close", Ui.Answer.CLOSE);
 
-        store = new Gtk.ListStore (4, typeof (string), typeof (string), typeof (string), typeof (int));
-        view = new Gtk.TreeView.with_model (store);
-        var device = new Gtk.TreeViewColumn.with_attributes ("Device", new Gtk.CellRendererText (), "text", 1);
-        device.min_width = 170;
-        view.append_column (device);
-        var renderer = new Gtk.CellRendererText ();
-        renderer.ellipsize = Pango.EllipsizeMode.END;
-        var detail = new Gtk.TreeViewColumn.with_attributes ("Configuration", renderer, "text", 2);
-        detail.expand = true;
-        view.append_column (detail);
-        view.tooltip_column = 2;
-        view.get_selection ().changed.connect (sync_buttons);
-        view.row_activated.connect (() => {
+        table.add_text ("Device", 0);
+        table.add_text ("Configuration", 1, true);
+        table.selection_changed.connect (sync_buttons);
+        table.activated.connect (() => {
             if (edit_button.sensitive) {
                 edit_selected ();
             }
@@ -89,13 +79,10 @@ public class HardwareDialog : Gtk.Dialog {
         status = new Gtk.Label (null);
         status.xalign = 0;
         status.wrap = true;
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
-        scroll.child = view;
         var box = get_content_area ();
         box.spacing = 6;
         Ui.border (box, 8);
-        busy = new Busy (scroll);
+        busy = new Busy (table.scrolled ());
         Ui.pack (box, busy, true);
         Ui.pack (box, actions);
         Ui.pack (box, extras);
@@ -146,10 +133,10 @@ public class HardwareDialog : Gtk.Dialog {
 
     private void fill () {
         var keep = selected_key ();
-        store.clear ();
+        table.clear ();
         foreach (var drive in GuestConfig.drives (config, guest.is_container)) {
             var label = "%s (%s)".printf (drive.kind.label (), drive.key);
-            add_row (drive.key, label, drive.raw, (int) drive.kind);
+            add_row (drive.key, label, drive.raw);
         }
         if (!guest.is_container) {
             string[,] extras = { { "usb", "USB device" }, { "hostpci", "PCI device" }, { "serial", "Serial port" },
@@ -158,46 +145,36 @@ public class HardwareDialog : Gtk.Dialog {
                 for (int i = 0; i < 32; i++) {
                     var key = "%s%d".printf (extras[e, 0], i);
                     if (config.has (key)) {
-                        add_row (key, "%s (%s)".printf (extras[e, 1], key), config.get_str (key), -1);
+                        add_row (key, "%s (%s)".printf (extras[e, 1], key), config.get_str (key));
                     }
                 }
             }
             foreach (var key in new string[] { "audio0", "rng0", "watchdog" }) {
                 if (config.has (key)) {
-                    add_row (key, key, config.get_str (key), -1);
+                    add_row (key, key, config.get_str (key));
                 }
             }
-            add_row ("boot", "Boot order", config.get_str ("boot", "(default)"), -2);
+            add_row ("boot", "Boot order", config.get_str ("boot", "(default)"));
         }
         if (keep != null) {
-            store.foreach ((model, path, iter) => {
-                string key;
-                model.get (iter, 0, out key);
-                if (key == keep) {
-                    view.get_selection ().select_iter (iter);
-                    return true;
+            foreach (var row in table.all ()) {
+                if (row.cell (2) == keep) {
+                    table.select (row);
                 }
-                return false;
-            });
+            }
         }
         sync_buttons ();
     }
 
-    private void add_row (string key, string label, string detail, int drive_kind) {
-        Gtk.TreeIter iter;
-        store.append (out iter);
-        store.set (iter, 0, key, 1, label, 2, detail, 3, drive_kind);
+    private void add_row (string key, string label, string detail) {
+        var row = new Ui.Row ({ label, detail, key });
+        row.tip = detail;
+        table.append (row);
     }
 
     private string? selected_key () {
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!view.get_selection ().get_selected (out model, out iter)) {
-            return null;
-        }
-        string key;
-        model.get (iter, 0, out key);
-        return key;
+        var row = table.selected ();
+        return row != null ? row.cell (2) : null;
     }
 
     private GuestConfig.Drive? selected_drive () {
@@ -276,14 +253,14 @@ public class HardwareDialog : Gtk.Dialog {
             break;
         case "CD/DVD drive":
             var dialog = new CdDialog (this, api, guest.node, null, config);
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 apply (new FormData ().add (dialog.slot, dialog.value), null, "Add CD/DVD drive");
             }
             dialog.destroy ();
             break;
         case "USB device":
             var dialog = new UsbPassthroughDialog (this, api, guest.node, null);
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 var slot = first_free ("usb", 14);
                 if (slot != null) {
                     apply (new FormData ().add (slot, dialog.value), null, "Add USB device");
@@ -293,7 +270,7 @@ public class HardwareDialog : Gtk.Dialog {
             break;
         case "PCI device":
             var dialog = new PciPassthroughDialog (this, api, guest.node, null, config.get_str ("machine"));
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 var slot = first_free ("hostpci", 16);
                 if (slot != null) {
                     apply (new FormData ().add (slot, dialog.value), null, "Add PCI device");
@@ -338,8 +315,8 @@ public class HardwareDialog : Gtk.Dialog {
             say ("This VM already has one.", true);
             return;
         }
-        var dialog = new Gtk.Dialog.with_buttons ("Add %s".printf (label), this, Gtk.DialogFlags.MODAL,
-                                                  "Cancel", Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK);
+        var dialog = new Ui.Dialog.with_buttons ("Add %s".printf (label), this,
+                                                  "Cancel", Ui.Answer.CANCEL, "Add", Ui.Answer.OK);
         var grid = new FormGrid ();
         var picker = new StoragePicker (api, "images");
         picker.load (guest.node);
@@ -347,7 +324,7 @@ public class HardwareDialog : Gtk.Dialog {
         Ui.pack (dialog.get_content_area (), grid, true);
         Theme.decorate (dialog);
         dialog.present ();
-        if (Ui.run (dialog) == Gtk.ResponseType.OK && picker.storage != "") {
+        if (Ui.run (dialog) == Ui.Answer.OK && picker.storage != "") {
             apply (new FormData ().add (key, format.printf (picker.storage)), null, "Add %s".printf (label));
         }
         dialog.destroy ();
@@ -355,7 +332,7 @@ public class HardwareDialog : Gtk.Dialog {
 
     private void add_disk () {
         var dialog = new DiskDialog (this, api, guest, config, null);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             apply (new FormData ().add (dialog.slot, dialog.value), null,
                    "Add %s".printf (guest.is_container ? "mount point" : "disk"));
         }
@@ -372,7 +349,7 @@ public class HardwareDialog : Gtk.Dialog {
         var drive = selected_drive ();
         if (drive != null && drive.kind == GuestConfig.DriveKind.CDROM) {
             var dialog = new CdDialog (this, api, guest.node, drive, config);
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 apply (new FormData ().add (key, dialog.value), null, "Change %s".printf (key));
             }
             dialog.destroy ();
@@ -380,27 +357,27 @@ public class HardwareDialog : Gtk.Dialog {
                                      || drive.kind == GuestConfig.DriveKind.MOUNTPOINT
                                      || drive.kind == GuestConfig.DriveKind.ROOTFS)) {
             var dialog = new DiskDialog (this, api, guest, config, drive);
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 apply (new FormData ().add (key, dialog.value), null, "Change %s".printf (key));
             }
             dialog.destroy ();
         } else if (key.has_prefix ("usb")) {
             var dialog = new UsbPassthroughDialog (this, api, guest.node, config.get_str (key));
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 apply (new FormData ().add (key, dialog.value), null, "Change %s".printf (key));
             }
             dialog.destroy ();
         } else if (key.has_prefix ("hostpci")) {
             var dialog = new PciPassthroughDialog (this, api, guest.node, config.get_str (key),
                                                    config.get_str ("machine"));
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 apply (new FormData ().add (key, dialog.value), null, "Change %s".printf (key));
             }
             dialog.destroy ();
         } else {
             // Anything else as its raw property string.
-            var dialog = new Gtk.Dialog.with_buttons ("Edit %s".printf (key), this, Gtk.DialogFlags.MODAL,
-                                                      "Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK);
+            var dialog = new Ui.Dialog.with_buttons ("Edit %s".printf (key), this,
+                                                      "Cancel", Ui.Answer.CANCEL, "Save", Ui.Answer.OK);
             var grid = new FormGrid ();
             var entry = new Gtk.Entry ();
             entry.text = config.get_str (key);
@@ -410,7 +387,7 @@ public class HardwareDialog : Gtk.Dialog {
             Ui.pack (dialog.get_content_area (), grid, true);
             Theme.decorate (dialog);
             dialog.present ();
-            if (Ui.run (dialog) == Gtk.ResponseType.OK && entry.text.strip () != "") {
+            if (Ui.run (dialog) == Ui.Answer.OK && entry.text.strip () != "") {
                 apply (new FormData ().add (key, entry.text.strip ()), null, "Change %s".printf (key));
             }
             dialog.destroy ();
@@ -423,8 +400,8 @@ public class HardwareDialog : Gtk.Dialog {
             return;
         }
         var current = drive.size_bytes;
-        var dialog = new Gtk.Dialog.with_buttons ("Resize %s".printf (drive.key), this, Gtk.DialogFlags.MODAL,
-                                                  "Cancel", Gtk.ResponseType.CANCEL, "Resize", Gtk.ResponseType.OK);
+        var dialog = new Ui.Dialog.with_buttons ("Resize %s".printf (drive.key), this,
+                                                  "Cancel", Ui.Answer.CANCEL, "Resize", Ui.Answer.OK);
         var grid = new FormGrid ();
         grid.add_row ("Current size", new Gtk.Label (current > 0 ? GuestConfig.human_size (current) : "unknown") { xalign = 0 });
         var spin = Forms.spin (1, 65536, 1, 8);
@@ -434,7 +411,7 @@ public class HardwareDialog : Gtk.Dialog {
         Ui.pack (dialog.get_content_area (), grid, true);
         Theme.decorate (dialog);
         dialog.present ();
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var size = "+%dG".printf ((int) spin.value);
             var key = drive.key;
             JsonValue? reply = null;
@@ -452,14 +429,14 @@ public class HardwareDialog : Gtk.Dialog {
         if (drive == null) {
             return;
         }
-        var dialog = new Gtk.Dialog.with_buttons ("Move %s".printf (drive.key), this, Gtk.DialogFlags.MODAL,
-                                                  "Cancel", Gtk.ResponseType.CANCEL, "Move", Gtk.ResponseType.OK);
+        var dialog = new Ui.Dialog.with_buttons ("Move %s".printf (drive.key), this,
+                                                  "Cancel", Ui.Answer.CANCEL, "Move", Ui.Answer.OK);
         var grid = new FormGrid ();
         grid.add_row ("Now on", new Gtk.Label (drive.storage) { xalign = 0 });
         var picker = new StoragePicker (api, guest.is_container ? "rootdir" : "images");
         picker.load (guest.node);
         grid.add_row ("Move to", picker);
-        Gtk.ComboBoxText? format = null;
+        Ui.Choice? format = null;
         if (!guest.is_container) {
             format = Forms.choices ({ { "", "Keep" }, { "raw", "Raw" }, { "qcow2", "QEMU image (qcow2)" },
                                       { "vmdk", "VMware image (vmdk)" } }, "");
@@ -474,7 +451,7 @@ public class HardwareDialog : Gtk.Dialog {
         Ui.pack (dialog.get_content_area (), grid, true);
         Theme.decorate (dialog);
         dialog.present ();
-        if (Ui.run (dialog) == Gtk.ResponseType.OK && picker.storage != "" && picker.storage != drive.storage) {
+        if (Ui.run (dialog) == Ui.Answer.OK && picker.storage != "" && picker.storage != drive.storage) {
             var key = drive.key;
             var target = picker.storage;
             var remove = delete_check.active;
@@ -539,7 +516,7 @@ public class HardwareDialog : Gtk.Dialog {
 
     private void edit_boot_order () {
         var dialog = new BootOrderDialog (this, config);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var order = dialog.order ();
             apply (new FormData ().add ("boot", GuestConfig.render_boot_order (order)), null, "Boot order");
         }
@@ -554,7 +531,7 @@ public class HardwareDialog : Gtk.Dialog {
             }
         }
         var dialog = new CloudInitDialog (this, config, has_drive);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             string[] cleared;
             var form = dialog.form (out cleared);
             var regenerate = has_drive;
@@ -574,15 +551,15 @@ public class HardwareDialog : Gtk.Dialog {
 }
 
 /* Add a disk (or a container mount point), or edit one's options. */
-public class DiskDialog : Gtk.Dialog {
+public class DiskDialog : Ui.Dialog {
     private Guest guest;
     private JsonValue config;
     private GuestConfig.Drive? drive;
-    private Gtk.ComboBoxText? bus_combo;
+    private Ui.Choice? bus_combo;
     private StoragePicker? storage;
     private Gtk.SpinButton? size_spin;
     private Gtk.Entry? path_entry;
-    private Gtk.ComboBoxText? cache_combo;
+    private Ui.Choice? cache_combo;
     private Gtk.CheckButton? discard_check;
     private Gtk.CheckButton? ssd_check;
     private Gtk.CheckButton? iothread_check;
@@ -594,14 +571,13 @@ public class DiskDialog : Gtk.Dialog {
 
     public DiskDialog (Gtk.Window parent, ProxmoxApi api, Guest guest, JsonValue config, GuestConfig.Drive? drive) {
         var noun = guest.is_container ? (drive != null && drive.key == "rootfs" ? "Root Disk" : "Mount Point") : "Disk";
-        Object (title: (drive == null ? "Add %s" : "Edit %s").printf (noun), transient_for: parent, modal: true,
-                use_header_bar: 0);
+        Object (title: (drive == null ? "Add %s" : "Edit %s").printf (noun), transient_for: parent, modal: true);
         this.guest = guest;
         this.config = config;
         this.drive = drive;
         set_default_size (460, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok = add_button (drive == null ? "Add" : "Save", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok = add_button (drive == null ? "Add" : "Save", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         Devices.Pair[] pairs = drive != null ? drive.pairs : new Devices.Pair[0];
@@ -731,24 +707,24 @@ public class DiskDialog : Gtk.Dialog {
 }
 
 /* Put an ISO in a CD drive, take it out, or add a new drive. */
-public class CdDialog : Gtk.Dialog {
+public class CdDialog : Ui.Dialog {
     private JsonValue config;
     private GuestConfig.Drive? drive;
-    private Gtk.ComboBoxText bus_combo;
-    private Gtk.ComboBoxText media_combo;
+    private Ui.Choice bus_combo;
+    private Ui.Choice media_combo;
     private StoragePicker storage;
     private VolumePicker iso;
     private string node;
 
     public CdDialog (Gtk.Window parent, ProxmoxApi api, string node, GuestConfig.Drive? drive, JsonValue config) {
         Object (title: drive == null ? "Add CD/DVD Drive" : "CD/DVD Drive %s".printf (drive.key),
-                transient_for: parent, modal: true, use_header_bar: 0);
+                transient_for: parent, modal: true);
         this.drive = drive;
         this.config = config;
         this.node = node;
         set_default_size (460, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button (drive == null ? "Add" : "Apply", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button (drive == null ? "Add" : "Apply", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         bus_combo = Forms.choices ({ { "ide", "IDE" }, { "sata", "SATA" }, { "scsi", "SCSI" } }, "ide");
@@ -800,16 +776,16 @@ public class CdDialog : Gtk.Dialog {
 }
 
 /* Hand a USB device on the host to the VM. */
-public class UsbPassthroughDialog : Gtk.Dialog {
-    private Gtk.ComboBoxText mode;
-    private Gtk.ComboBoxText device;
+public class UsbPassthroughDialog : Ui.Dialog {
+    private Ui.Choice mode;
+    private Ui.EntryChoice device;
     private Gtk.CheckButton usb3;
 
     public UsbPassthroughDialog (Gtk.Window parent, ProxmoxApi api, string node, string? current) {
-        Object (title: "USB Device", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "USB Device", transient_for: parent, modal: true);
         set_default_size (520, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button ("Apply", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button ("Apply", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var pairs = Devices.parse_pairs (current);
         var grid = new FormGrid ();
@@ -822,7 +798,7 @@ public class UsbPassthroughDialog : Gtk.Dialog {
            : (Devices.get_pair (pairs, "host") == "spice" ? "spice" : "device"));
         mode.changed.connect (() => fill (api, node, Devices.get_pair (pairs, "host")));
         grid.add_row ("Pass through", mode);
-        device = new Gtk.ComboBoxText.with_entry ();
+        device = new Ui.EntryChoice ();
         grid.add_row ("Device", device);
         usb3 = new Gtk.CheckButton.with_label ("USB 3");
         usb3.active = Devices.get_pair (pairs, "usb3") == "1";
@@ -839,7 +815,7 @@ public class UsbPassthroughDialog : Gtk.Dialog {
 
     private void fill (ProxmoxApi api, string node, string? current) {
         device.remove_all ();
-        var entry = (Gtk.Entry) device.get_child ();
+        var entry = device.entry;
         var which = mode.active_id;
         device.sensitive = which != "spice";
         if (which == "spice") {
@@ -878,7 +854,7 @@ public class UsbPassthroughDialog : Gtk.Dialog {
 
     public string value {
         owned get {
-            var text = device.active_id ?? ((Gtk.Entry) device.get_child ()).text.strip ();
+            var text = device.active_id ?? device.entry.text.strip ();
             // The combo's text is the label; the id is what is written.
             var chosen = device.active_id != null ? device.active_id : text.split (" ")[0];
             string base_value;
@@ -893,8 +869,8 @@ public class UsbPassthroughDialog : Gtk.Dialog {
 }
 
 /* Hand a PCI(e) device on the host to the VM. */
-public class PciPassthroughDialog : Gtk.Dialog {
-    private Gtk.ComboBoxText device;
+public class PciPassthroughDialog : Ui.Dialog {
+    private Ui.EntryChoice device;
     private Gtk.CheckButton mapping_check;
     private Gtk.CheckButton all_functions;
     private Gtk.CheckButton pcie;
@@ -902,17 +878,17 @@ public class PciPassthroughDialog : Gtk.Dialog {
     private Gtk.CheckButton rombar;
 
     public PciPassthroughDialog (Gtk.Window parent, ProxmoxApi api, string node, string? current, string machine) {
-        Object (title: "PCI Device", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "PCI Device", transient_for: parent, modal: true);
         set_default_size (600, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button ("Apply", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button ("Apply", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var pairs = Devices.parse_pairs (current);
         var grid = new FormGrid ();
         mapping_check = new Gtk.CheckButton.with_label ("Use a cluster resource mapping");
         mapping_check.active = Devices.get_pair (pairs, "mapping") != null;
         grid.add_wide (mapping_check, "A mapping follows the VM to whichever node has the device");
-        device = new Gtk.ComboBoxText.with_entry ();
+        device = new Ui.EntryChoice ();
         grid.add_row ("Device", device);
         all_functions = new Gtk.CheckButton.with_label ("All functions");
         grid.add_wide (all_functions, "Pass every function of a multi-function card, such as a GPU and its audio");
@@ -939,9 +915,12 @@ public class PciPassthroughDialog : Gtk.Dialog {
             }
         }
         var existing = Devices.get_pair (pairs, "mapping") ?? first;
-        ((Gtk.Entry) device.get_child ()).text = existing ?? "";
+        device.entry.text = existing ?? "";
         all_functions.active = existing != null && !existing.contains (".");
-        mapping_check.toggled.connect (() => fill (api, node));
+        mapping_check.toggled.connect (() => {
+            device.text = "";
+            fill (api, node);
+        });
         fill (api, node);
     }
 
@@ -967,7 +946,7 @@ public class PciPassthroughDialog : Gtk.Dialog {
 
     public string value {
         owned get {
-            var chosen = device.active_id ?? ((Gtk.Entry) device.get_child ()).text.strip ().split (" ")[0];
+            var chosen = device.active_id ?? device.entry.text.strip ().split (" ")[0];
             if (all_functions.active && chosen.contains (".") && !mapping_check.active) {
                 chosen = chosen.substring (0, chosen.last_index_of_char ('.'));
             }
@@ -987,17 +966,15 @@ public class PciPassthroughDialog : Gtk.Dialog {
 }
 
 /* What the VM tries to boot from, in order. */
-public class BootOrderDialog : Gtk.Dialog {
-    private Gtk.ListStore store;   // enabled, device, description
-    private Gtk.TreeView view;
+public class BootOrderDialog : Ui.Dialog {
+    private Ui.Table table = new Ui.Table ();   // device, description
 
     public BootOrderDialog (Gtk.Window parent, JsonValue config) {
-        Object (title: "Boot Order", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Boot Order", transient_for: parent, modal: true);
         set_default_size (480, 340);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button ("Save", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button ("Save", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
-        store = new Gtk.ListStore (3, typeof (bool), typeof (string), typeof (string));
         var order = GuestConfig.boot_order (config);
         var devices = GuestConfig.bootable_devices (config);
         foreach (var dev in order) {
@@ -1012,27 +989,15 @@ public class BootOrderDialog : Gtk.Dialog {
                 append (order.length == 0, dev, config.get_str (dev));
             }
         }
-        view = new Gtk.TreeView.with_model (store);
-        view.reorderable = true;
-        var toggle = new Gtk.CellRendererToggle ();
-        toggle.toggled.connect ((path) => {
-            Gtk.TreeIter iter;
-            if (store.get_iter_from_string (out iter, path)) {
-                bool on;
-                store.get (iter, 0, out on);
-                store.set (iter, 0, !on);
-            }
-        });
-        view.append_column (new Gtk.TreeViewColumn.with_attributes ("Boot", toggle, "active", 0));
-        view.append_column (new Gtk.TreeViewColumn.with_attributes ("Device", new Gtk.CellRendererText (), "text", 1));
-        var renderer = new Gtk.CellRendererText ();
-        renderer.ellipsize = Pango.EllipsizeMode.END;
-        var desc = new Gtk.TreeViewColumn.with_attributes ("", renderer, "text", 2);
-        desc.expand = true;
-        view.append_column (desc);
+        table.allow_reordering ();
+        table.add_check ("Boot", (row) => {});
+        table.add_text ("Device", 0);
+        table.add_text ("", 1, true);
         var up = new Gtk.Button.from_icon_name ("go-up-symbolic");
+        up.tooltip_text = "Move up";
         up.clicked.connect (() => shift (-1));
         var down = new Gtk.Button.from_icon_name ("go-down-symbolic");
+        down.tooltip_text = "Move down";
         down.clicked.connect (() => shift (1));
         var buttons = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         Ui.pack (buttons, up);
@@ -1041,54 +1006,42 @@ public class BootOrderDialog : Gtk.Dialog {
         note.xalign = 0;
         note.add_css_class ("dim-label");
         Ui.pack (buttons, note, false, true, 6);
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
-        scroll.child = view;
         var box = get_content_area ();
         box.spacing = 6;
         Ui.border (box, 8);
-        Ui.pack (box, scroll, true);
+        Ui.pack (box, table.scrolled (), true);
         Ui.pack (box, buttons);
         Theme.decorate (this);
         present ();
     }
 
     private void append (bool on, string dev, string detail) {
-        Gtk.TreeIter iter;
-        store.append (out iter);
-        store.set (iter, 0, on, 1, dev, 2, detail);
+        var row = new Ui.Row ({ dev, detail });
+        row.on = on;
+        table.append (row);
     }
 
     private void shift (int direction) {
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!view.get_selection ().get_selected (out model, out iter)) {
-            return;
-        }
-        var other = iter;
-        var moved = direction < 0 ? store.iter_previous (ref other) : store.iter_next (ref other);
-        if (moved) {
-            store.swap (iter, other);
+        var row = table.selected ();
+        uint at = 0;
+        if (row != null && table.rows.find (row, out at)) {
+            table.move (row, (int) at + direction);
         }
     }
 
     public string[] order () {
         string[] devices = {};
-        store.foreach ((model, path, iter) => {
-            bool on;
-            string dev;
-            model.get (iter, 0, out on, 1, out dev);
-            if (on) {
-                devices += dev;
+        foreach (var row in table.all ()) {
+            if (row.on) {
+                devices += row.cell (0);
             }
-            return false;
-        });
+        }
         return devices;
     }
 }
 
 /* What a cloud image is told on first boot. */
-public class CloudInitDialog : Gtk.Dialog {
+public class CloudInitDialog : Ui.Dialog {
     private JsonValue config;
     private Gtk.Entry user_entry;
     private Gtk.Entry password_entry;
@@ -1097,14 +1050,14 @@ public class CloudInitDialog : Gtk.Dialog {
     private Gtk.Entry dns_entry;
     private Gtk.Entry ip_entry;
     private Gtk.CheckButton upgrade_check;
-    private Gtk.ComboBoxText type_combo;
+    private Ui.Choice type_combo;
 
     public CloudInitDialog (Gtk.Window parent, JsonValue config, bool has_drive) {
-        Object (title: "Cloud-Init", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Cloud-Init", transient_for: parent, modal: true);
         this.config = config;
         set_default_size (560, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button ("Save", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button ("Save", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         if (!has_drive) {

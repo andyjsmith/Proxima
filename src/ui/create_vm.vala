@@ -10,10 +10,10 @@ namespace Proxima {
 /* A network device's fields, for a VM or a container. */
 public class NicForm : Object {
     public BridgePicker bridge;
-    public Gtk.ComboBoxText? model;
+    public Ui.Choice? model;
     public Gtk.SpinButton vlan;
     public Gtk.CheckButton firewall;
-    public Gtk.CheckButton disconnect;
+    public Gtk.CheckButton unplugged;
     public Gtk.Entry mac;
     public Gtk.SpinButton mtu;
     public Gtk.SpinButton rate;
@@ -44,8 +44,8 @@ public class NicForm : Object {
         firewall = new Gtk.CheckButton.with_label ("Firewall");
         firewall.active = true;
         grid.add_wide (firewall);
-        disconnect = new Gtk.CheckButton.with_label ("Disconnect");
-        grid.add_wide (disconnect, "Create the device with its link down, as if unplugged");
+        unplugged = new Gtk.CheckButton.with_label ("Disconnect");
+        grid.add_wide (unplugged, "Create the device with its link down, as if unplugged");
         mtu = Forms.spin (0, 65520, 1, 0);
         grid.add_row ("MTU", mtu, "0 for the bridge's; 1 (VMs) also means the bridge's");
         rate = Forms.spin (0, 10240, 1, 0);
@@ -58,7 +58,7 @@ public class NicForm : Object {
     }
 
     public void set_sensitive (bool on) {
-        foreach (var widget in new Gtk.Widget[] { bridge, vlan, firewall, disconnect, mac, mtu, rate }) {
+        foreach (var widget in new Gtk.Widget[] { bridge, vlan, firewall, unplugged, mac, mtu, rate }) {
             widget.sensitive = on;
         }
         if (model != null) {
@@ -86,7 +86,7 @@ public class NicForm : Object {
         nic.model = model != null ? (model.active_id ?? "virtio") : "";
         nic.vlan = (int) vlan.value;
         nic.firewall = firewall.active;
-        nic.disconnected = disconnect.active;
+        nic.disconnected = unplugged.active;
         nic.mac = mac.text.strip ().up ();
         nic.mtu = (int) mtu.value;
         nic.rate = rate.value;
@@ -98,31 +98,24 @@ public class NicForm : Object {
 /* The parameters a wizard will send, as the web UI's Confirm page lists
  * them. */
 public class ParameterList : Ui.ScrolledPage {
-    private Gtk.ListStore store;
+    private Ui.Table table = new Ui.Table ();
 
     public ParameterList () {
-        store = new Gtk.ListStore (2, typeof (string), typeof (string));
-        var view = new Gtk.TreeView.with_model (store);
-        view.append_column (new Gtk.TreeViewColumn.with_attributes ("Key", new Gtk.CellRendererText (), "text", 0));
-        var value = new Gtk.CellRendererText ();
-        value.ellipsize = Pango.EllipsizeMode.END;
-        var column = new Gtk.TreeViewColumn.with_attributes ("Value", value, "text", 1);
-        column.expand = true;
-        view.append_column (column);
-        view.tooltip_column = 1;
+        table.add_text ("Key", 0);
+        table.add_text ("Value", 1, true);
         scroller.has_frame = true;
         vexpand = true;
         height_request = 260;
-        child = view;
+        child = table.view;
     }
 
     public void show_form (FormData form, string[] hidden = {}) {
-        store.clear ();
+        table.clear ();
         for (uint i = 0; i < form.length; i++) {
             var name = form.name_at (i);
-            Gtk.TreeIter iter;
-            store.append (out iter);
-            store.set (iter, 0, name, 1, name in hidden ? "********" : form.value_at (i));
+            var row = new Ui.Row ({ name, name in hidden ? "********" : form.value_at (i) });
+            row.tip = row.cells[1];
+            table.append (row);
         }
     }
 }
@@ -133,7 +126,7 @@ public class CreateVmDialog : Wizard {
     private NodePicker node_picker;
     private Gtk.Entry vmid_entry;
     private Gtk.Entry name_entry;
-    private Gtk.ComboBoxText pool_combo;
+    private Ui.Choice pool_combo;
     private Gtk.Entry tags_entry;
     private Gtk.CheckButton onboot_check;
 
@@ -142,46 +135,45 @@ public class CreateVmDialog : Wizard {
     private Gtk.CheckButton media_none;
     private StoragePicker iso_storage;
     private VolumePicker iso_picker;
-    private Gtk.ComboBoxText os_family;
-    private Gtk.ComboBoxText os_version;
+    private Ui.Choice os_family;
+    private Ui.Choice os_version;
     private Gtk.CheckButton virtio_check;
     private StoragePicker virtio_storage;
     private VolumePicker virtio_picker;
     private Gtk.Widget[] virtio_rows = {};
 
-    private Gtk.ComboBoxText vga_combo;
-    private Gtk.ComboBoxText machine_combo;
-    private Gtk.ComboBoxText bios_combo;
+    private Ui.Choice vga_combo;
+    private Ui.Choice machine_combo;
+    private Ui.Choice bios_combo;
     private StoragePicker efi_storage;
     private Gtk.CheckButton secure_keys;
-    private Gtk.ComboBoxText scsihw_combo;
+    private Ui.Choice scsihw_combo;
     private Gtk.CheckButton agent_check;
     private Gtk.CheckButton tpm_check;
     private StoragePicker tpm_storage;
 
     // Disks: a list on the left, the selected disk's fields on the right.
     private GenericArray<GuestConfig.DiskSpec> disks = new GenericArray<GuestConfig.DiskSpec> ();
-    private Gtk.ListStore disk_store;
-    private Gtk.TreeView disk_view;
+    private Ui.Table disk_list;
     private Gtk.Box disk_editor;
     private bool binding = false;
-    private Gtk.ComboBoxText bus_combo;
+    private Ui.Choice bus_combo;
     private Gtk.SpinButton index_spin;
     private StoragePicker disk_storage;
     private Gtk.SpinButton size_spin;
-    private Gtk.ComboBoxText format_combo;
-    private Gtk.ComboBoxText cache_combo;
+    private Ui.Choice format_combo;
+    private Ui.Choice cache_combo;
     private Gtk.CheckButton discard_check;
     private Gtk.CheckButton iothread_check;
     private Gtk.CheckButton ssd_check;
     private Gtk.CheckButton readonly_check;
     private Gtk.CheckButton backup_check;
     private Gtk.CheckButton skip_replication;
-    private Gtk.ComboBoxText aio_combo;
+    private Ui.Choice aio_combo;
 
     private Gtk.SpinButton sockets_spin;
     private Gtk.SpinButton cores_spin;
-    private Gtk.ComboBoxText cpu_combo;
+    private Ui.EntryChoice cpu_combo;
     private Gtk.Label total_cores;
 
     private Gtk.SpinButton memory_spin;
@@ -198,7 +190,7 @@ public class CreateVmDialog : Wizard {
     private Gtk.CheckButton start_check;
 
     public CreateVmDialog (Gtk.Window? parent, ProxmoxApi api, string node) {
-        Object (title: "Create: Virtual Machine", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Create: Virtual Machine", transient_for: parent, modal: true);
         this.api = api;
         build (760, 560);
         node_picker = new NodePicker (api, node);
@@ -233,7 +225,7 @@ public class CreateVmDialog : Wizard {
         name_entry = new Gtk.Entry ();
         name_entry.changed.connect (refresh);
         grid.add_row ("Name", name_entry, "Letters, digits, hyphens and dots");
-        pool_combo = new Gtk.ComboBoxText ();
+        pool_combo = new Ui.Choice ();
         pool_combo.append ("", "None");
         pool_combo.active_id = "";
         grid.add_row ("Resource pool", pool_combo);
@@ -249,6 +241,7 @@ public class CreateVmDialog : Wizard {
     private Gtk.Widget os_page () {
         var grid = new FormGrid ();
         media_iso = new Gtk.CheckButton.with_label ("Use CD/DVD disc image file (iso)");
+        media_iso.active = true;
         media_iso.toggled.connect (sync);
         grid.add_wide (media_iso);
         iso_storage = new StoragePicker (api, "iso");
@@ -272,7 +265,7 @@ public class CreateVmDialog : Wizard {
             os_version.active = 0;
         });
         grid.add_row ("Type", os_family);
-        os_version = new Gtk.ComboBoxText ();
+        os_version = new Ui.Choice ();
         foreach (var choice in GuestConfig.os_versions ("linux")) {
             os_version.append (choice.id, choice.label);
         }
@@ -339,14 +332,11 @@ public class CreateVmDialog : Wizard {
     }
 
     private Gtk.Widget disks_page () {
-        disk_store = new Gtk.ListStore (1, typeof (string));
-        disk_view = new Gtk.TreeView.with_model (disk_store);
-        disk_view.headers_visible = false;
-        disk_view.append_column (new Gtk.TreeViewColumn.with_attributes ("", new Gtk.CellRendererText (), "text", 0));
-        disk_view.get_selection ().changed.connect (() => bind_disk ());
-        var list_scroll = new Gtk.ScrolledWindow ();
-        list_scroll.has_frame = true;
-        list_scroll.child = disk_view;
+        disk_list = new Ui.Table ();
+        disk_list.add_text ("", 0, true);
+        disk_list.hide_titles ();
+        disk_list.selection_changed.connect (() => bind_disk ());
+        var list_scroll = disk_list.scrolled ();
         var add = new Gtk.Button.with_label ("Add");
         add.clicked.connect (() => add_disk ());
         var remove = new Gtk.Button.from_icon_name ("user-trash-symbolic");
@@ -428,12 +418,12 @@ public class CreateVmDialog : Wizard {
         cores_spin = Forms.spin (1, 256, 1, 2);
         cores_spin.value_changed.connect (sync);
         grid.add_row ("Cores", cores_spin);
-        cpu_combo = new Gtk.ComboBoxText.with_entry ();
+        cpu_combo = new Ui.EntryChoice ();
         foreach (var model in new string[] { "x86-64-v2-AES", "x86-64-v3", "x86-64-v4", "host", "kvm64",
                                              "qemu64", "x86-64-v2", "max" }) {
             cpu_combo.append (model, model);
         }
-        ((Gtk.Entry) cpu_combo.get_child ()).text = Devices.DEFAULT_CPU_MODEL;
+        cpu_combo.entry.text = Devices.DEFAULT_CPU_MODEL;
         grid.add_row ("Type", cpu_combo, "'host' is fastest but stops live migration between different CPUs");
         total_cores = new Gtk.Label (null);
         total_cores.xalign = 0;
@@ -502,6 +492,9 @@ public class CreateVmDialog : Wizard {
     private void load_nextid () {
         int64 vmid = -1;
         Background.run ("nextid", () => { vmid = api.next_vmid (); }, (problem) => {
+            if (problem != null) {
+                warning ("no free VM ID: %s", problem);
+            }
             if (vmid > 0 && vmid_entry.text.strip () == "") {
                 vmid_entry.text = vmid.to_string ();
             }
@@ -615,34 +608,28 @@ public class CreateVmDialog : Wizard {
     private void refill_disks (GuestConfig.DiskSpec? select = null) {
         var keep = select ?? selected_disk ();
         binding = true;
-        disk_store.clear ();
-        Gtk.TreeIter? chosen = null;
+        disk_list.clear ();
+        Ui.Row? chosen = null;
         foreach (var disk in disks.data) {
-            Gtk.TreeIter iter;
-            disk_store.append (out iter);
-            disk_store.set (iter, 0, disk.key);
+            var row = new Ui.Row ({ disk.key });
+            disk_list.append (row);
             if (disk == keep || chosen == null) {
-                chosen = iter;
+                chosen = row;
             }
         }
-        binding = false;
         if (chosen != null) {
-            disk_view.get_selection ().select_iter (chosen);
+            disk_list.select (chosen);
         }
+        binding = false;
         bind_disk ();
     }
 
     private GuestConfig.DiskSpec? selected_disk () {
-        if (disk_view == null) {
+        var row = disk_list != null ? disk_list.selected () : null;
+        uint index = 0;
+        if (row == null || !disk_list.rows.find (row, out index)) {
             return null;
         }
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!disk_view.get_selection ().get_selected (out model, out iter)) {
-            return null;
-        }
-        var path = model.get_path (iter);
-        var index = path.get_indices ()[0];
         return index < disks.length ? disks[index] : null;
     }
 
@@ -704,11 +691,9 @@ public class CreateVmDialog : Wizard {
         disk.backup = backup_check.active;
         disk.replicate = !skip_replication.active;
         // The list shows the key, which the bus and index make.
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (disk_view.get_selection ().get_selected (out model, out iter)) {
-            disk_store.set (iter, 0, disk.key);
-        }
+        var row = disk_list.selected ();
+        row.cells[0] = disk.key;
+        row.changed ();
         sync_disk_fields ();
         refresh ();
     }
@@ -871,7 +856,7 @@ public class CreateVmDialog : Wizard {
         }
         spec.sockets = (int) sockets_spin.value;
         spec.cores = (int) cores_spin.value;
-        var cpu = ((Gtk.Entry) cpu_combo.get_child ()).text.strip ();
+        var cpu = cpu_combo.entry.text.strip ();
         spec.cpu = cpu != "" ? cpu : Devices.DEFAULT_CPU_MODEL;
         spec.memory_mib = (int64) memory_spin.value;
         spec.balloon_min_mib = balloon_check.active ? (int64) balloon_spin.value : 0;

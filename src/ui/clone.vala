@@ -5,7 +5,7 @@
 
 namespace Proxima {
 
-public class CloneDialog : Gtk.Dialog {
+public class CloneDialog : Ui.Dialog {
     /* The storage combo's "wherever the source lives" entry. Parentheses
      * cannot appear in a storage ID, so it never collides with a real one. */
     public const string SAME_STORAGE = "(source storage)";
@@ -16,20 +16,20 @@ public class CloneDialog : Gtk.Dialog {
     private Gtk.Widget ok_button;
     private Gtk.Entry name_entry;
     private Gtk.Entry vmid_entry;
-    private Gtk.ComboBoxText node_combo;
-    private Gtk.ComboBoxText mode_combo;
+    private Ui.Choice node_combo;
+    private Ui.Choice mode_combo;
     private Gtk.Label storage_label;
-    private Gtk.ComboBoxText storage_combo;
+    private Ui.Choice storage_combo;
     private Gtk.Label message;
 
     public CloneDialog (Gtk.Window? parent, ProxmoxApi api, Guest guest) {
-        Object (title: "Clone %s".printf (guest.name), transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Clone %s".printf (guest.name), transient_for: parent, modal: true);
         this.api = api;
         this.guest = guest;
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok_button = add_button ("Clone", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok_button = add_button ("Clone", Ui.Answer.OK);
         ok_button.add_css_class ("suggested-action");
-        set_default_response (Gtk.ResponseType.OK);
+        set_default_response (Ui.Answer.OK);
         set_default_size (440, -1);
 
         var content = get_content_area ();
@@ -61,14 +61,14 @@ public class CloneDialog : Gtk.Dialog {
         grid.attach (vmid_entry, 1, 1, 1, 1);
 
         grid.attach (Dialogs.key_label ("Target node"), 0, 2, 1, 1);
-        node_combo = new Gtk.ComboBoxText ();
+        node_combo = new Ui.Choice ();
         node_combo.append (guest.node, guest.node);
         node_combo.active_id = guest.node;
         node_combo.changed.connect (load_storages);
         grid.attach (node_combo, 1, 2, 1, 1);
 
         grid.attach (Dialogs.key_label ("Mode"), 0, 3, 1, 1);
-        mode_combo = new Gtk.ComboBoxText ();
+        mode_combo = new Ui.Choice ();
         mode_combo.append ("linked", "Linked clone");
         mode_combo.append ("full", "Full clone");
         // Linked is what a template is for: instant, and free until written.
@@ -80,7 +80,7 @@ public class CloneDialog : Gtk.Dialog {
 
         storage_label = Dialogs.key_label ("Target storage");
         grid.attach (storage_label, 0, 4, 1, 1);
-        storage_combo = new Gtk.ComboBoxText ();
+        storage_combo = new Ui.Choice ();
         storage_combo.append (SAME_STORAGE, "Same as source");
         storage_combo.active_id = SAME_STORAGE;
         storage_combo.tooltip_text = "Full clones only. Leave as the source to copy in place.";

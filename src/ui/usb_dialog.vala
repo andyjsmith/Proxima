@@ -66,7 +66,7 @@ namespace Usb {
 
 /* The host's USB devices, with a switch each. Holds no device state of its
  * own: every row is rebuilt from the console whenever anything moves. */
-public class UsbDeviceDialog : Gtk.Dialog {
+public class UsbDeviceDialog : Ui.Dialog {
     public signal void status (string text);
 
     public ConsoleView console;
@@ -80,7 +80,7 @@ public class UsbDeviceDialog : Gtk.Dialog {
         Object (title: "USB Devices - %s".printf (guest_label), transient_for: parent);
         this.console = console;
         this.usb = usb;
-        add_button ("Close", Gtk.ResponseType.CLOSE);
+        add_button ("Close", Ui.Answer.CLOSE);
         set_default_size (460, -1);
 
         var content = get_content_area ();
@@ -230,7 +230,7 @@ public class UsbDeviceDialog : Gtk.Dialog {
 
 /* Whether the guest should have the device that just appeared. Both answers
  * are buttons and neither is destructive. */
-public class UsbPlugPrompt : Gtk.Dialog {
+public class UsbPlugPrompt : Ui.Dialog {
     public const int CONNECT = 1;
     public const int KEEP = 2;
 

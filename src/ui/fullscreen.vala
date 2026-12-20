@@ -135,6 +135,7 @@ public class FullscreenController : Object {
     private int64 hide_at = -1;
     private Gtk.Widget[] hidden = {};
     private bool ungrab_armed;
+    private bool was_maximized = false;
     private int[] extra_heads = {};
     private Gtk.Window[] extra_windows = {};
     // Whose heads those windows show: the tab in front can change while
@@ -251,17 +252,19 @@ public class FullscreenController : Object {
         var wanted = all < 0 ? all_monitors () : all > 0;
         spanning = wanted && can_span_monitors (console);
         active = true;
+        // Full screen takes a window out of being maximized, on Windows.
+        was_maximized = window.maximized;
         set_title (console.title);
 
         hidden = {};
         foreach (var widget in chrome ()) {
             if (widget.visible) {
                 hidden += widget;
-                widget.hide ();
+                widget.visible = false;
             }
         }
         entered ();
-        revealer.show ();
+        revealer.visible = true;
         // Start revealed: the way out has to be discoverable.
         set_revealed (true);
         if (spanning) {
@@ -282,10 +285,13 @@ public class FullscreenController : Object {
         spanning = false;
         stop ();
         set_revealed (false);
-        revealer.hide ();
+        revealer.visible = false;
         window.unfullscreen ();
+        if (was_maximized) {
+            Platform.maximize (window);
+        }
         foreach (var widget in hidden) {
-            widget.show ();
+            widget.visible = true;
         }
         hidden = {};
         left ();

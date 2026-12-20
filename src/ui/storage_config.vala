@@ -5,34 +5,29 @@
 
 namespace Proxima {
 
-public class StorageConfigDialog : Gtk.Dialog {
+public class StorageConfigDialog : Ui.Dialog {
     private Busy busy;
     private ProxmoxApi api;
     private string node;
-    private Gtk.ListStore store;     // id, type label, content, where, shared, enabled, type, nodes
-    private Gtk.TreeView view;
+    private Ui.Table table = new Ui.Table ();   // ..., and the type as Proxmox names it
     private Gtk.Label status;
 
     public StorageConfigDialog (Gtk.Window parent, ProxmoxApi api, string node) {
-        Object (title: "Datacenter Storage", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Datacenter Storage", transient_for: parent, modal: true);
         this.api = api;
         this.node = node;
         set_default_size (900, 480);
-        add_button ("Close", Gtk.ResponseType.CLOSE);
+        add_button ("Close", Ui.Answer.CLOSE);
 
-        store = new Gtk.ListStore (8, typeof (string), typeof (string), typeof (string), typeof (string),
-                                   typeof (string), typeof (string), typeof (string), typeof (string));
-        view = new Gtk.TreeView.with_model (store);
-        string[] titles = { "ID", "Type", "Content", "Location", "Shared", "Enabled", "", "Nodes" };
-        foreach (var i in new int[] { 0, 1, 2, 3, 7, 4, 5 }) {
-            var renderer = new Gtk.CellRendererText ();
-            renderer.ellipsize = Pango.EllipsizeMode.END;
-            var column = new Gtk.TreeViewColumn.with_attributes (titles[i], renderer, "text", i);
-            column.resizable = true;
-            column.expand = i == 2 || i == 3;
-            view.append_column (column);
+        table.sortable = true;
+        string[] titles = { "ID", "Type", "Content", "Location", "Nodes", "Shared", "Enabled" };
+        for (int i = 0; i < titles.length; i++) {
+            var column = table.add_text (titles[i], i, i == 2 || i == 3);
+            if (i == 0) {
+                table.sort_by (column);
+            }
         }
-        view.row_activated.connect (() => edit_selected ());
+        table.activated.connect (() => edit_selected ());
 
         var add_button = new Gtk.MenuButton ();
         add_button.label = "Add";
@@ -61,13 +56,10 @@ public class StorageConfigDialog : Gtk.Dialog {
         status = new Gtk.Label (null);
         status.xalign = 0;
         status.wrap = true;
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
-        scroll.child = view;
         var box = get_content_area ();
         box.spacing = 6;
         Ui.border (box, 8);
-        busy = new Busy (scroll);
+        busy = new Busy (table.scrolled ());
         Ui.pack (box, busy, true);
         Ui.pack (box, actions);
         Ui.pack (box, status);
@@ -79,7 +71,7 @@ public class StorageConfigDialog : Gtk.Dialog {
     private void load () {
         JsonValue[] rows = {};
         busy.fetch ("storage-config", () => { rows = api.storage_definitions (); }, (problem) => {
-            store.clear ();
+            table.clear ();
             if (problem != null) {
                 Forms.say (status, problem);
                 return;
@@ -99,13 +91,10 @@ public class StorageConfigDialog : Gtk.Dialog {
                 }
                 var disabled = row.get ("disable") != null && row.get ("disable").truthy ();
                 var shared = row.get ("shared") != null && row.get ("shared").truthy ();
-                Gtk.TreeIter iter;
-                store.append (out iter);
-                store.set (iter, 0, row.get_str ("storage"), 1, StorageTypes.label (type), 2, row.get_str ("content"),
-                           3, where, 4, shared ? "yes" : "", 5, disabled ? "no" : "yes", 6, type,
-                           7, row.get_str ("nodes", "all"));
+                table.append (new Ui.Row ({ row.get_str ("storage"), StorageTypes.label (type), row.get_str ("content"),
+                                            where, row.get_str ("nodes", "all"), shared ? "yes" : "",
+                                            disabled ? "no" : "yes", type }));
             }
-            store.set_sort_column_id (0, Gtk.SortType.ASCENDING);
         });
     }
 
@@ -113,20 +102,19 @@ public class StorageConfigDialog : Gtk.Dialog {
         id = "";
         type = "";
         enabled = true;
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!view.get_selection ().get_selected (out model, out iter)) {
+        var row = table.selected ();
+        if (row == null) {
             return false;
         }
-        string state;
-        model.get (iter, 0, out id, 6, out type, 5, out state);
-        enabled = state == "yes";
+        id = row.cell (0);
+        type = row.cell (7);
+        enabled = row.cell (6) == "yes";
         return true;
     }
 
     private void add_storage (string kind) {
         var dialog = new StorageEditDialog (this, api, node, kind, null);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var form = dialog.form ();
             Background.run ("create-storage", () => { api.create_storage (form); }, (problem) => {
                 if (problem != null) {
@@ -151,7 +139,7 @@ public class StorageConfigDialog : Gtk.Dialog {
                 return;
             }
             var dialog = new StorageEditDialog (this, api, node, type, existing);
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 var form = dialog.form ();
                 Background.run ("update-storage", () => { api.update_storage (id, form); }, (failure) => {
                     if (failure != null) {
@@ -205,7 +193,7 @@ public class StorageConfigDialog : Gtk.Dialog {
 }
 
 /* Add or edit one storage definition. */
-public class StorageEditDialog : Gtk.Dialog {
+public class StorageEditDialog : Ui.Dialog {
     private ProxmoxApi api;
     private string node;
     private string kind;
@@ -220,21 +208,21 @@ public class StorageEditDialog : Gtk.Dialog {
     private HashTable<string, Gtk.CheckButton> content_checks = new HashTable<string, Gtk.CheckButton> (str_hash,
                                                                                                          str_equal);
     private HashTable<string, Gtk.Entry> fields = new HashTable<string, Gtk.Entry> (str_hash, str_equal);
-    private HashTable<string, Gtk.ComboBoxText> scanned = new HashTable<string, Gtk.ComboBoxText> (str_hash,
+    private HashTable<string, Ui.EntryChoice> scanned = new HashTable<string, Ui.EntryChoice> (str_hash,
                                                                                                      str_equal);
     private Gtk.CheckButton? sparse_check;
     private Gtk.SpinButton[] prune_spins = {};
 
     public StorageEditDialog (Gtk.Window parent, ProxmoxApi api, string node, string kind, JsonValue? existing) {
         Object (title: (existing == null ? "Add %s Storage" : "Edit %s Storage").printf (StorageTypes.label (kind)),
-                transient_for: parent, modal: true, use_header_bar: 0);
+                transient_for: parent, modal: true);
         this.api = api;
         this.node = node;
         this.kind = kind;
         this.existing = existing;
         set_default_size (560, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok = add_button (existing == null ? "Add" : "Save", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok = add_button (existing == null ? "Add" : "Save", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
 
         var grid = new FormGrid ();
@@ -391,8 +379,8 @@ public class StorageEditDialog : Gtk.Dialog {
 
     /* A field the server can list for us: exports, shares, datastores. */
     private void scan_field (FormGrid grid, string key, string label, string scan) {
-        var combo = new Gtk.ComboBoxText.with_entry ();
-        var entry = (Gtk.Entry) combo.get_child ();
+        var combo = new Ui.EntryChoice ();
+        var entry = combo.entry;
         entry.text = value_of (key);
         entry.changed.connect (validate);
         entry.set_data<bool> ("required", true);
@@ -473,7 +461,7 @@ public class StorageEditDialog : Gtk.Dialog {
             }
             Forms.say (message, rows.length == 0 ? "Nothing found." : "%d found.".printf (rows.length), rows.length == 0);
             if (rows.length > 0 && field (key) == "") {
-                combo.active = 0;
+                combo.pick (0);
             }
         });
     }

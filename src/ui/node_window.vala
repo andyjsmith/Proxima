@@ -6,48 +6,33 @@ namespace Proxima {
 
 /* A scrolled list with columns of text, the shape most pages here take. */
 public class SimpleList : Busy {
-    public Gtk.ListStore store;
-    public Gtk.TreeView view;
+    public Ui.Table table = new Ui.Table ();
+    private Gtk.ColumnViewColumn[] columns = {};
 
-    public SimpleList (string[] titles, int expand = -1, int extra = 0) {
-        Type[] types = {};
-        for (int i = 0; i < titles.length + extra; i++) {
-            types += typeof (string);
-        }
-        store = new Gtk.ListStore.newv (types);
-        view = new Gtk.TreeView.with_model (store);
+    public SimpleList (string[] titles, int expand = -1) {
+        table.sortable = true;
         for (int i = 0; i < titles.length; i++) {
-            var renderer = new Gtk.CellRendererText ();
-            renderer.ellipsize = i == expand ? Pango.EllipsizeMode.END : Pango.EllipsizeMode.NONE;
-            var column = new Gtk.TreeViewColumn.with_attributes (titles[i], renderer, "text", i);
-            column.resizable = true;
-            column.sort_column_id = i;
-            column.expand = i == expand;
-            view.append_column (column);
+            columns += table.add_text (titles[i], i, i == expand);
         }
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
-        scroll.child = view;
-        child = scroll;
+        child = table.scrolled ();
     }
 
-    public void append (string[] values) {
-        Gtk.TreeIter iter;
-        store.append (out iter);
-        for (int i = 0; i < values.length; i++) {
-            store.set_value (iter, i, values[i]);
-        }
+    /* Values past the titles are kept with the row and not shown. */
+    public new void append (string[] values) {
+        table.append (new Ui.Row (values));
+    }
+
+    public void clear () {
+        table.clear ();
+    }
+
+    public void sort (int column) {
+        table.sort_by (columns[column]);
     }
 
     public string? selected (int column = 0) {
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!view.get_selection ().get_selected (out model, out iter)) {
-            return null;
-        }
-        string value;
-        model.get (iter, column, out value);
-        return value;
+        var row = table.selected ();
+        return row != null ? row.cell (column) : null;
     }
 }
 
@@ -60,14 +45,13 @@ public class NodeWindow : Gtk.Window {
 
     private SimpleList services;
     private SimpleList interfaces;
-    private Gtk.InfoBar network_pending;
     private SimpleList updates;
     private SimpleList repositories;
     private JsonValue repo_info = JsonValue.new_object ();
     private Gtk.TextView journal_view;
     private Gtk.Entry search_entry;
     private Gtk.Entry[] dns_entries = {};
-    private Gtk.ComboBoxText timezone;
+    private Ui.EntryChoice timezone;
     private Gtk.Label clock;
     private Gtk.TextView hosts_view;
     private string hosts_digest = "";
@@ -183,7 +167,7 @@ public class NodeWindow : Gtk.Window {
     private void load_services () {
         JsonValue[] rows = {};
         services.fetch ("services", () => { rows = api.node_services (node); }, (problem) => {
-            services.store.clear ();
+            services.clear ();
             if (problem != null) {
                 say (problem, true);
                 return;
@@ -222,37 +206,28 @@ public class NodeWindow : Gtk.Window {
 
     private Gtk.Widget network_page () {
         interfaces = new SimpleList ({ "Name", "Type", "Active", "Autostart", "Ports/Slaves", "CIDR", "Gateway",
-                                       "Comment" }, 7, 1);
-        interfaces.view.row_activated.connect (() => edit_interface ());
-        network_pending = new Gtk.InfoBar ();
-        network_pending.message_type = Gtk.MessageType.INFO;
-        network_pending.add_child (new Gtk.Label ("Changes made here are staged. Apply them to make "
-                                                        + "them live, or revert them."));
-        network_pending.add_button ("Revert", 2);
-        network_pending.add_button ("Apply Configuration", 1);
-        network_pending.response.connect ((id) => {
-            if (id == 1) {
-                if (!Dialogs.confirm (this, "Apply", "Apply the staged network configuration to %s?\n\n".printf (node)
-                                      + "A mistake here can cut the node off the network.")) {
-                    return;
+                                       "Comment" }, 7);
+        interfaces.table.activated.connect (() => edit_interface ());
+        var revert = new Gtk.Button.with_label ("Revert");
+        revert.clicked.connect (() => {
+            Background.run ("net-revert", () => { api.revert_network (node); }, (problem) => {
+                if (problem != null) {
+                    say (problem, true);
                 }
-                JsonValue? reply = null;
-                Background.run ("net-apply", () => { reply = api.apply_network (node); }, (problem) => {
-                    if (problem != null) {
-                        say ("Apply failed: %s".printf (problem), true);
-                        return;
-                    }
-                    main.watch_node_task (api, node, "Apply network", reply, (failure) => load_network ());
-                });
-            } else {
-                Background.run ("net-revert", () => { api.revert_network (node); }, (problem) => {
-                    if (problem != null) {
-                        say (problem, true);
-                    }
-                    load_network ();
-                });
-            }
+                load_network ();
+            });
         });
+        var apply = new Gtk.Button.with_label ("Apply Configuration");
+        apply.add_css_class ("suggested-action");
+        apply.clicked.connect (apply_network);
+        var staged = new Gtk.Label ("Changes made here are staged. Apply them to make them live, or revert them.");
+        staged.xalign = 0;
+        staged.wrap = true;
+        var notice = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+        notice.add_css_class ("notice");
+        Ui.pack (notice, staged, true);
+        Ui.pack (notice, revert);
+        Ui.pack (notice, apply);
         var add = new Gtk.MenuButton ();
         add.label = "Create";
         var menu = new Ui.Menu ();
@@ -269,15 +244,30 @@ public class NodeWindow : Gtk.Window {
         menu.attach (add);
         var box = page (interfaces, { add, button ("Edit...", edit_interface) },
                         { refresh_button (load_network), button ("Remove", remove_interface, true) });
-        Ui.pack (box, network_pending);
-        box.reorder_child_after (network_pending, null);
+        Ui.pack (box, notice);
+        box.reorder_child_after (notice, null);
         return box;
+    }
+
+    private void apply_network () {
+        if (!Dialogs.confirm (this, "Apply", "Apply the staged network configuration to %s?\n\n".printf (node)
+                              + "A mistake here can cut the node off the network.")) {
+            return;
+        }
+        JsonValue? reply = null;
+        Background.run ("net-apply", () => { reply = api.apply_network (node); }, (problem) => {
+            if (problem != null) {
+                say ("Apply failed: %s".printf (problem), true);
+                return;
+            }
+            main.watch_node_task (api, node, "Apply network", reply, (failure) => load_network ());
+        });
     }
 
     private void load_network () {
         JsonValue[] rows = {};
         interfaces.fetch ("network", () => { rows = api.node_network (node); }, (problem) => {
-            interfaces.store.clear ();
+            interfaces.clear ();
             if (problem != null) {
                 say (problem, true);
                 return;
@@ -290,13 +280,13 @@ public class NodeWindow : Gtk.Window {
                                      ports, row.get_str ("cidr", row.get_str ("address")), row.get_str ("gateway"),
                                      row.get_str ("comments").strip (), row.write () });
             }
-            interfaces.store.set_sort_column_id (0, Gtk.SortType.ASCENDING);
+            interfaces.sort (0);
         });
     }
 
     private void create_interface (string kind) {
         var dialog = new InterfaceDialog (this, kind, null);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var data = dialog.form ();
             Background.run ("net-create", () => { api.create_interface (node, data); }, (problem) => {
                 if (problem != null) {
@@ -321,7 +311,7 @@ public class NodeWindow : Gtk.Window {
         }
         var iface = row.get_str ("iface");
         var dialog = new InterfaceDialog (this, row.get_str ("type"), row);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var data = dialog.form ();
             Background.run ("net-edit", () => { api.update_interface (node, iface, data); }, (problem) => {
                 if (problem != null) {
@@ -372,8 +362,8 @@ public class NodeWindow : Gtk.Window {
         });
         upgrade.tooltip_text = "Proxmox runs upgrades in a terminal, where its prompts can be answered";
 
-        repositories = new SimpleList ({ "Enabled", "Types", "URIs", "Suites", "Components", "File" }, 2, 2);
-        repositories.view.row_activated.connect (toggle_repository);
+        repositories = new SimpleList ({ "Enabled", "Types", "URIs", "Suites", "Components", "File" }, 2);
+        repositories.table.activated.connect (toggle_repository);
         var toggle = button ("Enable/Disable", toggle_repository);
         var standard = new Gtk.MenuButton ();
         standard.label = "Add Standard";
@@ -410,7 +400,7 @@ public class NodeWindow : Gtk.Window {
                 repos = null;
             }
         }, (problem) => {
-            updates.store.clear ();
+            updates.clear ();
             if (problem != null) {
                 say (problem, true);
                 return;
@@ -429,7 +419,7 @@ public class NodeWindow : Gtk.Window {
 
     private void fill_repositories (JsonValue repos) {
         repo_info = repos;
-        repositories.store.clear ();
+        repositories.clear ();
         foreach (var file in repos.get_array ("files").items ()) {
             var path = file.get_str ("path");
             var index = 0;
@@ -542,13 +532,13 @@ public class NodeWindow : Gtk.Window {
         clock = new Gtk.Label (null);
         clock.xalign = 0;
         grid.add_row ("Node time", clock);
-        timezone = new Gtk.ComboBoxText.with_entry ();
+        timezone = new Ui.EntryChoice ();
         foreach (var zone in time_zones ()) {
             timezone.append (zone, zone);
         }
         grid.add_row ("Time zone", timezone);
         var save_tz = button ("Apply Time Zone", () => {
-            var zone = ((Gtk.Entry) timezone.get_child ()).text.strip ();
+            var zone = timezone.entry.text.strip ();
             Background.run ("tz", () => { api.set_node_timezone (node, zone); }, (problem) => {
                 say (problem == null ? "Time zone set to %s".printf (zone) : "Time zone: %s".printf (problem),
                      problem != null);
@@ -629,12 +619,12 @@ public class NodeWindow : Gtk.Window {
             for (int i = 0; i < 3; i++) {
                 dns_entries[i].text = dns.get_str ("dns%d".printf (i + 1));
             }
-            ((Gtk.Entry) timezone.get_child ()).text = time.get_str ("timezone");
+            timezone.entry.text = time.get_str ("timezone");
             var local = time.get_int ("localtime");
             clock.label = local > 0 ? new DateTime.from_unix_utc (local).format ("%Y-%m-%d %H:%M:%S") : "";
             hosts_view.buffer.text = hosts.get_str ("data");
             hosts_digest = hosts.get_str ("digest");
-            certificates.store.clear ();
+            certificates.clear ();
             foreach (var cert in certs) {
                 var expires = cert.get_int ("notafter");
                 certificates.append ({ cert.get_str ("filename"), cert.get_str ("subject"), cert.get_str ("issuer"),
@@ -683,7 +673,7 @@ public class NodeWindow : Gtk.Window {
 }
 
 /* A Linux bridge, bond or VLAN, or an OVS bridge. */
-public class InterfaceDialog : Gtk.Dialog {
+public class InterfaceDialog : Ui.Dialog {
     private string kind;
     private JsonValue? existing;
     private Gtk.Entry name_entry;
@@ -694,18 +684,18 @@ public class InterfaceDialog : Gtk.Dialog {
     private Gtk.Entry ports_entry;
     private Gtk.CheckButton autostart;
     private Gtk.CheckButton vlan_aware;
-    private Gtk.ComboBoxText bond_mode;
+    private Ui.Choice bond_mode;
     private Gtk.Entry mtu_entry;
     private Gtk.Entry comment_entry;
 
     public InterfaceDialog (Gtk.Window parent, string kind, JsonValue? existing) {
         Object (title: existing == null ? "Create %s".printf (kind) : "Edit %s".printf (existing.get_str ("iface")),
-                transient_for: parent, modal: true, use_header_bar: 0);
+                transient_for: parent, modal: true);
         this.kind = kind;
         this.existing = existing;
         set_default_size (460, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button (existing == null ? "Create" : "Save", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button (existing == null ? "Create" : "Save", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         name_entry = entry (grid, "Name", "iface", kind == "bond" ? "bond0" : (kind == "vlan" ? "vmbr0.10" : "vmbr1"));

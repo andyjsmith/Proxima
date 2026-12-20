@@ -113,11 +113,11 @@ public class ConsoleStatusPanel : Gtk.Box {
             }
         }
         buttons.visible = can_reconnect || extra.length > 0;
-        show ();
+        visible = true;
     }
 
     public void hide_message () {
-        hide ();
+        visible = false;
     }
 }
 

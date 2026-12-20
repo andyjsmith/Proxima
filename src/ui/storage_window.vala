@@ -24,11 +24,22 @@ public class StorageWindow : Gtk.Window {
     private Busy pool_busy;
 
     // -- content
-    private Gtk.ListStore storages;          // id, type, usage text, fraction, content, active, tooltip
-    private Gtk.TreeView storage_view;
-    private Gtk.ComboBoxText content_combo;
-    private Gtk.ListStore volumes;           // volid, name, size text, date text, detail, size, vmid, protected
-    private Gtk.TreeView volume_view;
+    private Ui.Table storages = new Ui.Table ();         // id, type, usage, and the content it takes
+    private Ui.Choice content_combo;
+    private Ui.Table volumes = new Ui.Table (true);      // name, size, date, details
+    private Gtk.ColumnViewColumn volume_names;
+    private Gtk.ColumnViewColumn volume_dates;
+
+    private class VolumeRow : Ui.Row {
+        public string volid;
+        public int64 vmid;
+        public VolumeRow (string[] cells, string volid, int64 vmid, int64 size) {
+            base (cells);
+            this.volid = volid;
+            this.vmid = vmid;
+            number = size;
+        }
+    }
     private Gtk.Button upload_button;
     private Gtk.Button download_button;
     private Gtk.Button templates_button;
@@ -40,13 +51,11 @@ public class StorageWindow : Gtk.Window {
     private string[] storage_content_types = {};
 
     // -- disks
-    private Gtk.ListStore disks;             // devpath, type, size, model, serial, used, health, wearout, gpt
-    private Gtk.TreeView disk_view;
+    private Ui.Table disks = new Ui.Table ();   // devpath, type, size, model, serial, used, health, wearout, gpt
 
     // -- pools
-    private Gtk.ComboBoxText pool_kind;
-    private Gtk.ListStore pools;             // name, size, detail, raw-vg
-    private Gtk.TreeView pool_view;
+    private Ui.Choice pool_kind;
+    private Ui.Table pools = new Ui.Table ();   // name, size, detail, and the volume group
 
     private const string[,] CONTENT_TYPES = {
         { "iso", "ISO images" },
@@ -94,7 +103,7 @@ public class StorageWindow : Gtk.Window {
 
         Theme.decorate (this);
         present ();
-        progress.hide ();
+        progress.visible = false;
         load_storages ();
         load_disks ();
         load_pools ();
@@ -102,17 +111,6 @@ public class StorageWindow : Gtk.Window {
 
     private void say (string text) {
         status.label = text;
-    }
-
-    private static Gtk.TreeViewColumn text_column (Gtk.TreeView view, string title, int column, bool expand = false) {
-        var renderer = new Gtk.CellRendererText ();
-        renderer.ellipsize = expand ? Pango.EllipsizeMode.END : Pango.EllipsizeMode.NONE;
-        var col = new Gtk.TreeViewColumn.with_attributes (title, renderer, "text", column);
-        col.resizable = true;
-        col.expand = expand;
-        col.sort_column_id = column;
-        view.append_column (col);
-        return col;
     }
 
     private static Gtk.ScrolledWindow scrolled (Gtk.Widget child) {
@@ -131,31 +129,22 @@ public class StorageWindow : Gtk.Window {
     // -- content -------------------------------------------------------------
 
     private Gtk.Widget content_page () {
-        storages = new Gtk.ListStore (7, typeof (string), typeof (string), typeof (string), typeof (int),
-                                      typeof (string), typeof (bool), typeof (string));
-        storage_view = new Gtk.TreeView.with_model (storages);
-        storage_view.tooltip_column = 6;
-        text_column (storage_view, "Storage", 0, true);
-        text_column (storage_view, "Type", 1);
-        var bar = new Gtk.CellRendererProgress ();
-        var usage = new Gtk.TreeViewColumn.with_attributes ("Usage", bar, "value", 3, "text", 2);
-        usage.min_width = 140;
-        storage_view.append_column (usage);
-        storage_view.get_selection ().changed.connect (on_storage_selected);
+        storages.sortable = true;
+        storages.add_text ("Storage", 0, true);
+        storages.add_text ("Type", 1);
+        storages.add_bar ("Usage", 2);
+        storages.selection_changed.connect (on_storage_selected);
 
-        content_combo = new Gtk.ComboBoxText ();
+        content_combo = new Ui.Choice ();
         content_combo.changed.connect (() => load_volumes ());
 
-        volumes = new Gtk.ListStore (8, typeof (string), typeof (string), typeof (string), typeof (string),
-                                     typeof (string), typeof (int64), typeof (int64), typeof (bool));
-        volume_view = new Gtk.TreeView.with_model (volumes);
-        text_column (volume_view, "Name", 1, true);
-        text_column (volume_view, "Size", 2).sort_column_id = 5;
-        text_column (volume_view, "Date", 3);
-        text_column (volume_view, "Details", 4, true);
-        volume_view.get_selection ().mode = Gtk.SelectionMode.MULTIPLE;
-        volume_view.get_selection ().changed.connect (sync_buttons);
-        volume_view.row_activated.connect (() => {
+        volumes.sortable = true;
+        volume_names = volumes.add_text ("Name", 0, true);
+        volumes.add_text ("Size", 1, false, true);
+        volume_dates = volumes.add_text ("Date", 2);
+        volumes.add_text ("Details", 3, true);
+        volumes.selection_changed.connect (sync_buttons);
+        volumes.activated.connect (() => {
             if (restore_button.sensitive) {
                 restore_selected ();
             }
@@ -200,21 +189,20 @@ public class StorageWindow : Gtk.Window {
         Ui.pack (progress_row, cancel);
         progress_row.visible = false;
         progress.notify["visible"].connect (() => progress_row.visible = progress.visible);
-        progress_row.show ();
-        cancel.show ();
 
         var right = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
+        right.margin_start = 6;
         var top = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         Ui.pack (top, Dialogs.key_label ("Show"));
         Ui.pack (top, content_combo);
         Ui.pack (right, top);
-        volume_busy = new Busy (scrolled (volume_view));
+        volume_busy = new Busy (volumes.scrolled ());
         Ui.pack (right, volume_busy, true);
         Ui.pack (right, progress_row);
         Ui.pack (right, actions);
 
         var paned = new Gtk.Paned (Gtk.Orientation.HORIZONTAL);
-        storage_busy = new Busy (scrolled (storage_view));
+        storage_busy = new Busy (storages.scrolled ());
         var left = storage_busy;
         left.width_request = 300;
         paned.start_child = left;
@@ -228,14 +216,8 @@ public class StorageWindow : Gtk.Window {
     }
 
     private string? selected_storage () {
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!storage_view.get_selection ().get_selected (out model, out iter)) {
-            return null;
-        }
-        string id;
-        model.get (iter, 0, out id);
-        return id;
+        var row = storages.selected ();
+        return row != null ? row.cell (0) : null;
     }
 
     private void load_storages () {
@@ -257,7 +239,7 @@ public class StorageWindow : Gtk.Window {
                 }
                 sorted[j + 1] = current;
             }
-            Gtk.TreeIter? select = null;
+            Ui.Row? select = null;
             foreach (var row in sorted) {
                 var id = row.get_str ("storage");
                 var total = row.get_int ("total");
@@ -274,35 +256,31 @@ public class StorageWindow : Gtk.Window {
                 } else {
                     text = "";
                 }
-                var fraction = total > 0 ? (int) (used * 100 / total) : 0;
                 var tip = "%s storage%s\nContent: %s".printf (row.get_str ("type"),
                                                                row.get ("shared") != null
                                                                && row.get ("shared").truthy () ? ", shared" : "",
                                                                row.get_str ("content"));
-                Gtk.TreeIter iter;
-                storages.append (out iter);
-                storages.set (iter, 0, id, 1, row.get_str ("type"), 2, text, 3, fraction, 4,
-                              row.get_str ("content"), 5, active && enabled, 6, tip);
+                var shown = new Ui.Row ({ id, row.get_str ("type"), text, row.get_str ("content") });
+                shown.fraction = total > 0 ? (double) used / total : 0;
+                shown.tip = tip;
+                storages.append (shown);
                 if (id == keep || (keep == null && select == null)) {
-                    select = iter;
+                    select = shown;
                 }
             }
             if (select != null) {
-                storage_view.get_selection ().select_iter (select);
+                storages.select (select);
             }
             say ("%d storage%s on %s".printf (rows.length, rows.length == 1 ? "" : "s", node));
         });
     }
 
     private void on_storage_selected () {
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!storage_view.get_selection ().get_selected (out model, out iter)) {
+        var row = storages.selected ();
+        if (row == null) {
             return;
         }
-        string content;
-        model.get (iter, 4, out content);
-        storage_content_types = content.split (",");
+        storage_content_types = row.cell (3).split (",");
         var current = content_combo.active_id;
         content_combo.remove_all ();
         for (int i = 0; i < CONTENT_TYPES.length[0]; i++) {
@@ -358,35 +336,27 @@ public class StorageWindow : Gtk.Window {
                 if (row.get_str ("notes") != "") {
                     details += row.get_str ("notes").split ("\n")[0];
                 }
-                Gtk.TreeIter iter;
-                volumes.append (out iter);
-                volumes.set (iter, 0, volid, 1, GuestConfig.volume_name (volid), 2, GuestConfig.human_size (size),
-                             3, ctime > 0 ? Dialogs.timestamp (ctime) : "", 4, string.joinv (", ", details),
-                             5, size, 6, row.get_int ("vmid"),
-                             7, row.get ("protected") != null && row.get ("protected").truthy ());
+                volumes.append (new VolumeRow ({ GuestConfig.volume_name (volid), GuestConfig.human_size (size),
+                                                 ctime > 0 ? Dialogs.timestamp (ctime) : "",
+                                                 string.joinv (", ", details) },
+                                               volid, row.get_int ("vmid"), size));
             }
-            volumes.set_sort_column_id (content == "backup" ? 3 : 1,
-                                        content == "backup" ? Gtk.SortType.DESCENDING : Gtk.SortType.ASCENDING);
+            volumes.sort_by (content == "backup" ? volume_dates : volume_names, content == "backup");
             say ("%s: %d item%s".printf (storage, rows.length, rows.length == 1 ? "" : "s"));
         });
     }
 
     private string[] selected_volumes () {
         string[] ids = {};
-        foreach (var path in volume_view.get_selection ().get_selected_rows (null)) {
-            Gtk.TreeIter iter;
-            if (volumes.get_iter (out iter, path)) {
-                string id;
-                volumes.get (iter, 0, out id);
-                ids += id;
-            }
+        foreach (var row in volumes.selected_rows ()) {
+            ids += ((VolumeRow) row).volid;
         }
         return ids;
     }
 
     private void sync_buttons () {
         var content = content_type;
-        var count = volume_view.get_selection ().count_selected_rows ();
+        var count = volumes.selected_rows ().length;
         var busy = upload_cancel != null;
         upload_button.sensitive = !busy && (content == "iso" || content == "vztmpl" || content == "import");
         download_button.sensitive = !busy && (content == "iso" || content == "vztmpl" || content == "import");
@@ -403,8 +373,6 @@ public class StorageWindow : Gtk.Window {
         if (storage == null) {
             return;
         }
-        var chooser = new Gtk.FileChooserNative ("Upload to %s".printf (storage), this,
-                                                 Gtk.FileChooserAction.OPEN, "Upload", "Cancel");
         var filter = new Gtk.FileFilter ();
         if (content == "iso") {
             filter.set_filter_name ("Disc images");
@@ -421,23 +389,20 @@ public class StorageWindow : Gtk.Window {
                 filter.add_pattern (pattern);
             }
         }
-        chooser.add_filter (filter);
         var all = new Gtk.FileFilter ();
         all.set_filter_name ("All files");
         all.add_pattern ("*");
-        chooser.add_filter (all);
-        var accepted = Ui.run_native (chooser) == Gtk.ResponseType.ACCEPT;
-        var file = chooser.get_file ();
-        chooser.destroy ();
-        if (!accepted || file == null) {
+        var path = Ui.Files.open (this, "Upload to %s".printf (storage), "Upload", null, { filter, all });
+        if (path == null) {
             return;
         }
+        var file = File.new_for_path (path);
         var cancel = new Cancellable ();
         upload_cancel = cancel;
         sync_buttons ();
         progress.fraction = 0;
         progress.text = "Uploading %s...".printf (file.get_basename ());
-        progress.show ();
+        progress.visible = true;
         int64 last_update = 0;
         JsonValue? reply = null;
         var name = file.get_basename ();
@@ -457,7 +422,7 @@ public class StorageWindow : Gtk.Window {
             });
         }, (problem) => {
             upload_cancel = null;
-            progress.hide ();
+            progress.visible = false;
             sync_buttons ();
             if (problem != null) {
                 say ("Upload failed: %s".printf (problem));
@@ -477,7 +442,7 @@ public class StorageWindow : Gtk.Window {
             return;
         }
         var dialog = new DownloadUrlDialog (this, api, node, content_type);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var url = dialog.url;
             var filename = dialog.filename;
             var checksum = dialog.checksum;
@@ -505,7 +470,7 @@ public class StorageWindow : Gtk.Window {
             return;
         }
         var dialog = new ApplianceDialog (this, api, node);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK && dialog.template != null) {
+        if (Ui.run (dialog) == Ui.Answer.OK && dialog.template != null) {
             var template = dialog.template;
             JsonValue? reply = null;
             Background.run ("aplinfo", () => { reply = api.download_appliance (node, storage, template); },
@@ -528,12 +493,7 @@ public class StorageWindow : Gtk.Window {
         if (ids.length != 1) {
             return;
         }
-        Gtk.TreeIter iter;
-        int64 vmid = 0;
-        var path = volume_view.get_selection ().get_selected_rows (null).data;
-        if (volumes.get_iter (out iter, path)) {
-            volumes.get (iter, 6, out vmid);
-        }
+        var vmid = ((VolumeRow) volumes.selected ()).vmid;
         main.restore_backup (api, node, ids[0], vmid, () => load_volumes ());
     }
 
@@ -555,9 +515,8 @@ public class StorageWindow : Gtk.Window {
                     protect = row.get ("protected") != null && row.get ("protected").truthy ();
                 }
             }
-            var dialog = new Gtk.Dialog.with_buttons ("Backup - %s".printf (GuestConfig.volume_name (volid)), this,
-                                                      Gtk.DialogFlags.MODAL, "Cancel", Gtk.ResponseType.CANCEL,
-                                                      "Save", Gtk.ResponseType.OK);
+            var dialog = new Ui.Dialog.with_buttons ("Backup - %s".printf (GuestConfig.volume_name (volid)), this, "Cancel", Ui.Answer.CANCEL,
+                                                      "Save", Ui.Answer.OK);
             var grid = new FormGrid ();
             var view = new Gtk.TextView ();
             view.buffer.text = notes;
@@ -572,7 +531,7 @@ public class StorageWindow : Gtk.Window {
             Ui.pack (dialog.get_content_area (), grid, true);
             Theme.decorate (dialog);
             dialog.present ();
-            if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+            if (Ui.run (dialog) == Ui.Answer.OK) {
                 var new_notes = view.buffer.text;
                 var new_protect = check.active ? 1 : 0;
                 Background.run ("backup-update", () => {
@@ -616,19 +575,11 @@ public class StorageWindow : Gtk.Window {
     // -- disks ---------------------------------------------------------------
 
     private Gtk.Widget disks_page () {
-        disks = new Gtk.ListStore (9, typeof (string), typeof (string), typeof (string), typeof (string),
-                                   typeof (string), typeof (string), typeof (string), typeof (string),
-                                   typeof (string));
-        disk_view = new Gtk.TreeView.with_model (disks);
-        text_column (disk_view, "Device", 0);
-        text_column (disk_view, "Type", 1);
-        text_column (disk_view, "Size", 2);
-        text_column (disk_view, "Model", 3, true);
-        text_column (disk_view, "Serial", 4);
-        text_column (disk_view, "Usage", 5);
-        text_column (disk_view, "Health", 6);
-        text_column (disk_view, "Wearout", 7);
-        text_column (disk_view, "GPT", 8);
+        disks.sortable = true;
+        string[] titles = { "Device", "Type", "Size", "Model", "Serial", "Usage", "Health", "Wearout", "GPT" };
+        for (int i = 0; i < titles.length; i++) {
+            disks.add_text (titles[i], i, i == 3, i == 2);
+        }
 
         var smart = new Gtk.Button.with_label ("SMART Values...");
         smart.clicked.connect (show_smart);
@@ -649,7 +600,7 @@ public class StorageWindow : Gtk.Window {
 
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
         Ui.border (box, 8);
-        disk_busy = new Busy (scrolled (disk_view));
+        disk_busy = new Busy (disks.scrolled ());
         Ui.pack (box, disk_busy, true);
         Ui.pack (box, actions);
         return box;
@@ -666,27 +617,25 @@ public class StorageWindow : Gtk.Window {
             foreach (var row in rows) {
                 var wearout = row.get ("wearout");
                 var wear = wearout != null && wearout.is_number ? "%lld%%".printf (wearout.as_int ()) : "";
-                Gtk.TreeIter iter;
-                disks.append (out iter);
-                disks.set (iter, 0, row.get_str ("devpath"), 1, row.get_str ("type"),
-                           2, GuestConfig.human_size (row.get_int ("size")), 3, row.get_str ("model"),
-                           4, row.get_str ("serial"), 5, row.get_str ("used", "unused"),
-                           6, row.get_str ("health"), 7, wear,
-                           8, row.get ("gpt") != null && row.get ("gpt").truthy () ? "yes" : "no");
+                var shown = new Ui.Row ({ row.get_str ("devpath"), row.get_str ("type"),
+                                          GuestConfig.human_size (row.get_int ("size")), row.get_str ("model"),
+                                          row.get_str ("serial"), row.get_str ("used", "unused"),
+                                          row.get_str ("health"), wear,
+                                          row.get ("gpt") != null && row.get ("gpt").truthy () ? "yes" : "no" });
+                shown.number = row.get_int ("size");
+                disks.append (shown);
             }
         });
     }
 
     private string? selected_disk (out string usage) {
         usage = "";
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!disk_view.get_selection ().get_selected (out model, out iter)) {
+        var row = disks.selected ();
+        if (row == null) {
             return null;
         }
-        string path;
-        model.get (iter, 0, out path, 5, out usage);
-        return path;
+        usage = row.cell (5);
+        return row.cell (0);
     }
 
     private void show_smart () {
@@ -713,8 +662,8 @@ public class StorageWindow : Gtk.Window {
                                     attr.get ("threshold") != null ? attr.get ("threshold").as_string () : "",
                                     attr.get_str ("raw"));
             }
-            var dialog = new Gtk.Dialog.with_buttons ("SMART - %s".printf (disk), this, Gtk.DialogFlags.MODAL,
-                                                      "Close", Gtk.ResponseType.CLOSE);
+            var dialog = new Ui.Dialog.with_buttons ("SMART - %s".printf (disk), this,
+                                                      "Close", Ui.Answer.CLOSE);
             var view = new Gtk.TextView ();
             view.editable = false;
             view.monospace = true;
@@ -767,11 +716,10 @@ public class StorageWindow : Gtk.Window {
             { "directory", "Directories" },
         }, "zfs");
         pool_kind.changed.connect (load_pools);
-        pools = new Gtk.ListStore (4, typeof (string), typeof (string), typeof (string), typeof (string));
-        pool_view = new Gtk.TreeView.with_model (pools);
-        text_column (pool_view, "Name", 0, true);
-        text_column (pool_view, "Size", 1);
-        text_column (pool_view, "Details", 2, true);
+        pools.sortable = true;
+        pools.add_text ("Name", 0, true);
+        pools.add_text ("Size", 1, false, true);
+        pools.add_text ("Details", 2, true);
 
         var create = new Gtk.Button.with_label ("Create...");
         create.clicked.connect (create_pool);
@@ -791,7 +739,7 @@ public class StorageWindow : Gtk.Window {
         var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
         Ui.border (box, 8);
         Ui.pack (box, top);
-        pool_busy = new Busy (scrolled (pool_view));
+        pool_busy = new Busy (pools.scrolled ());
         Ui.pack (box, pool_busy, true);
         Ui.pack (box, actions);
         return box;
@@ -837,9 +785,9 @@ public class StorageWindow : Gtk.Window {
                     detail = "%s on %s".printf (row.get_str ("type"), row.get_str ("device"));
                     break;
                 }
-                Gtk.TreeIter iter;
-                pools.append (out iter);
-                pools.set (iter, 0, name, 1, size >= 0 ? GuestConfig.human_size (size) : "", 2, detail, 3, vg);
+                var shown = new Ui.Row ({ name, size >= 0 ? GuestConfig.human_size (size) : "", detail, vg });
+                shown.number = size;
+                pools.append (shown);
             }
         });
     }
@@ -847,7 +795,7 @@ public class StorageWindow : Gtk.Window {
     private void create_pool () {
         var kind = pool_kind.active_id ?? "zfs";
         var dialog = new CreatePoolDialog (this, api, node, kind);
-        if (Ui.run (dialog) == Gtk.ResponseType.OK) {
+        if (Ui.run (dialog) == Ui.Answer.OK) {
             var form = dialog.form ();
             var label = "Create %s %s".printf (kind, dialog.pool_name);
             JsonValue? reply = null;
@@ -868,36 +816,34 @@ public class StorageWindow : Gtk.Window {
 
     private void remove_pool () {
         var kind = pool_kind.active_id ?? "zfs";
-        Gtk.TreeModel model;
-        Gtk.TreeIter iter;
-        if (!pool_view.get_selection ().get_selected (out model, out iter)) {
+        var row = pools.selected ();
+        if (row == null) {
             return;
         }
-        string name, vg;
-        model.get (iter, 0, out name, 3, out vg);
+        var name = row.cell (0);
+        var vg = row.cell (3);
         if (kind == "directory") {
             // The API names a directory mount by its last component.
             name = Path.get_basename (name);
         }
-        var dialog = new Gtk.MessageDialog (this, Gtk.DialogFlags.MODAL, Gtk.MessageType.WARNING,
-                                            Gtk.ButtonsType.NONE, "Remove %s?", name);
-        dialog.secondary_text = "Everything stored on it is destroyed. This cannot be undone.";
+        var dialog = new Ui.MessageDialog (this, "Remove %s?".printf (name),
+                                           "Everything stored on it is destroyed. This cannot be undone.",
+                                           "dialog-warning-symbolic");
         var config = new Gtk.CheckButton.with_label ("Also remove the storage definition that uses it");
         config.active = true;
         var wipe = new Gtk.CheckButton.with_label ("Wipe the disks it was made of");
         wipe.active = true;
-        var area = dialog.get_message_area () as Gtk.Box;
-        Ui.pack (area, config);
-        Ui.pack (area, wipe);
-        dialog.add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = dialog.add_button ("Remove", Gtk.ResponseType.OK);
+        dialog.add_to_message (config);
+        dialog.add_to_message (wipe);
+        dialog.add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = dialog.add_button ("Remove", Ui.Answer.OK);
         ok.add_css_class ("destructive-action");
-        dialog.present ();
+        Theme.decorate (dialog);
         var answer = Ui.run (dialog);
         var cleanup_config = config.active;
         var cleanup_disks = wipe.active;
         dialog.destroy ();
-        if (answer != Gtk.ResponseType.OK) {
+        if (answer != Ui.Answer.OK) {
             return;
         }
         JsonValue? reply = null;
@@ -919,24 +865,24 @@ public class StorageWindow : Gtk.Window {
 }
 
 /* Have the node fetch a file itself: no round trip through this machine. */
-public class DownloadUrlDialog : Gtk.Dialog {
+public class DownloadUrlDialog : Ui.Dialog {
     private ProxmoxApi api;
     private string node;
     private Gtk.Entry url_entry;
     private Gtk.Entry name_entry;
-    private Gtk.ComboBoxText algorithm_combo;
+    private Ui.Choice algorithm_combo;
     private Gtk.Entry checksum_entry;
     private Gtk.CheckButton verify_check;
     private Gtk.Label info;
     private Gtk.Widget ok;
 
     public DownloadUrlDialog (Gtk.Window parent, ProxmoxApi api, string node, string content) {
-        Object (title: "Download from URL", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Download from URL", transient_for: parent, modal: true);
         this.api = api;
         this.node = node;
         set_default_size (560, -1);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok = add_button ("Download", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok = add_button ("Download", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         var grid = new FormGrid ();
         url_entry = new Gtk.Entry ();
@@ -1020,58 +966,42 @@ public class DownloadUrlDialog : Gtk.Dialog {
 }
 
 /* The templates Proxmox publishes (pveam's index). */
-public class ApplianceDialog : Gtk.Dialog {
+public class ApplianceDialog : Ui.Dialog {
     private Busy busy;
-    private Gtk.ListStore store;          // template, section, os, version, description
-    private Gtk.TreeModelFilter filter;
-    private Gtk.TreeView view;
+    private Ui.Table table = new Ui.Table ();   // template, section, os, version, description
     private Gtk.SearchEntry search;
 
     public ApplianceDialog (Gtk.Window parent, ProxmoxApi api, string node) {
-        Object (title: "Container Templates", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: "Container Templates", transient_for: parent, modal: true);
         set_default_size (820, 520);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        var ok = add_button ("Download", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        var ok = add_button ("Download", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
         ok.sensitive = false;
 
-        store = new Gtk.ListStore (5, typeof (string), typeof (string), typeof (string), typeof (string),
-                                   typeof (string));
-        filter = new Gtk.TreeModelFilter (store, null);
-        filter.set_visible_func ((model, iter) => {
+        table.show_only ((row) => {
             var needle = search.text.strip ().down ();
-            if (needle == "") {
-                return true;
-            }
-            string template, description;
-            model.get (iter, 0, out template, 4, out description);
-            return template.down ().contains (needle) || (description ?? "").down ().contains (needle);
+            return needle in row.cell (0).down () || needle in row.cell (4).down ();
         });
-        view = new Gtk.TreeView.with_model (filter);
+        table.sortable = true;
         string[] titles = { "Template", "Section", "OS", "Version", "Description" };
         for (int i = 0; i < titles.length; i++) {
-            var renderer = new Gtk.CellRendererText ();
-            renderer.ellipsize = i == 4 ? Pango.EllipsizeMode.END : Pango.EllipsizeMode.NONE;
-            var column = new Gtk.TreeViewColumn.with_attributes (titles[i], renderer, "text", i);
-            column.resizable = true;
-            column.expand = i == 4;
-            view.append_column (column);
+            var column = table.add_text (titles[i], i, i == 4);
+            if (i == 0) {
+                table.sort_by (column);
+            }
         }
-        view.tooltip_column = 4;
-        view.get_selection ().changed.connect (() => ok.sensitive = view.get_selection ().count_selected_rows () == 1);
-        view.row_activated.connect (() => response (Gtk.ResponseType.OK));
+        table.selection_changed.connect (() => ok.sensitive = table.selected () != null);
+        table.activated.connect (() => response (Ui.Answer.OK));
         search = new Gtk.SearchEntry ();
         search.placeholder_text = "Filter";
-        search.search_changed.connect (() => filter.refilter ());
+        search.search_changed.connect (() => table.refilter ());
 
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
-        scroll.child = view;
         var box = get_content_area ();
         box.spacing = 6;
         Ui.border (box, 8);
         Ui.pack (box, search);
-        busy = new Busy (scroll);
+        busy = new Busy (table.scrolled ());
         Ui.pack (box, busy, true);
         Theme.decorate (this);
         present ();
@@ -1083,39 +1013,33 @@ public class ApplianceDialog : Gtk.Dialog {
                 return;
             }
             foreach (var row in rows) {
-                Gtk.TreeIter iter;
-                store.append (out iter);
-                store.set (iter, 0, row.get_str ("template"), 1, row.get_str ("section"), 2, row.get_str ("os"),
-                           3, row.get_str ("version"), 4, row.get_str ("headline", row.get_str ("description")));
+                var shown = new Ui.Row ({ row.get_str ("template"), row.get_str ("section"), row.get_str ("os"),
+                                          row.get_str ("version"),
+                                          row.get_str ("headline", row.get_str ("description")) });
+                shown.tip = shown.cell (4);
+                table.append (shown);
             }
-            store.set_sort_column_id (0, Gtk.SortType.ASCENDING);
         });
     }
 
     public string? template {
         owned get {
-            Gtk.TreeModel model;
-            Gtk.TreeIter iter;
-            if (!view.get_selection ().get_selected (out model, out iter)) {
-                return null;
-            }
-            string value;
-            model.get (iter, 0, out value);
-            return value;
+            var row = table.selected ();
+            return row != null ? row.cell (0) : null;
         }
     }
 }
 
 /* A new ZFS pool, LVM volume group, LVM-thin pool or directory, made from
  * unused disks. */
-public class CreatePoolDialog : Gtk.Dialog {
+public class CreatePoolDialog : Ui.Dialog {
     private string kind;
     private Gtk.Entry name_entry;
-    private Gtk.ListStore disk_store;      // selected, devpath, description
-    private Gtk.ComboBoxText raid_combo;
-    private Gtk.ComboBoxText compression_combo;
+    private Ui.Table disks = new Ui.Table ();   // devpath, description; chosen if on
+    private Ui.Choice raid_combo;
+    private Ui.Choice compression_combo;
     private Gtk.SpinButton ashift_spin;
-    private Gtk.ComboBoxText fs_combo;
+    private Ui.Choice fs_combo;
     private Gtk.CheckButton add_storage;
     private Gtk.Label message;
     private Gtk.Widget ok;
@@ -1126,11 +1050,11 @@ public class CreatePoolDialog : Gtk.Dialog {
         titles.insert ("lvm", "Create LVM Volume Group");
         titles.insert ("lvmthin", "Create LVM-Thin Pool");
         titles.insert ("directory", "Create Directory");
-        Object (title: titles.lookup (kind) ?? "Create", transient_for: parent, modal: true, use_header_bar: 0);
+        Object (title: titles.lookup (kind) ?? "Create", transient_for: parent, modal: true);
         this.kind = kind;
         set_default_size (560, 460);
-        add_button ("Cancel", Gtk.ResponseType.CANCEL);
-        ok = add_button ("Create", Gtk.ResponseType.OK);
+        add_button ("Cancel", Ui.Answer.CANCEL);
+        ok = add_button ("Create", Ui.Answer.OK);
         ok.add_css_class ("suggested-action");
 
         var grid = new FormGrid ();
@@ -1138,36 +1062,22 @@ public class CreatePoolDialog : Gtk.Dialog {
         name_entry.changed.connect (validate);
         grid.add_row ("Name", name_entry, "Also the storage ID, if one is added");
 
-        disk_store = new Gtk.ListStore (3, typeof (bool), typeof (string), typeof (string));
-        var disk_view = new Gtk.TreeView.with_model (disk_store);
-        var toggle = new Gtk.CellRendererToggle ();
-        toggle.radio = kind != "zfs";
-        toggle.toggled.connect ((path) => {
-            Gtk.TreeIter iter;
-            if (!disk_store.get_iter_from_string (out iter, path)) {
-                return;
+        disks.add_check ("", (row) => {
+            if (kind != "zfs" && row.on) {
+                // These take one disk.
+                foreach (var other in disks.all ()) {
+                    if (other != row && other.on) {
+                        other.on = false;
+                        other.changed ();
+                    }
+                }
             }
-            bool current;
-            disk_store.get (iter, 0, out current);
-            if (kind != "zfs") {
-                disk_store.foreach ((model, p, i) => {
-                    disk_store.set (i, 0, false);
-                    return false;
-                });
-            }
-            disk_store.set (iter, 0, !current);
             validate ();
         });
-        disk_view.append_column (new Gtk.TreeViewColumn.with_attributes ("", toggle, "active", 0));
-        disk_view.append_column (new Gtk.TreeViewColumn.with_attributes ("Disk", new Gtk.CellRendererText (),
-                                                                         "text", 1));
-        var desc = new Gtk.TreeViewColumn.with_attributes ("", new Gtk.CellRendererText (), "text", 2);
-        desc.expand = true;
-        disk_view.append_column (desc);
-        var scroll = new Gtk.ScrolledWindow ();
-        scroll.has_frame = true;
+        disks.add_text ("Disk", 0);
+        disks.add_text ("", 1, true);
+        var scroll = disks.scrolled ();
         scroll.height_request = 140;
-        scroll.child = disk_view;
         grid.add_row (kind == "zfs" ? "Disks" : "Disk", scroll, "Only disks with nothing on them are listed");
 
         if (kind == "zfs") {
@@ -1204,13 +1114,11 @@ public class CreatePoolDialog : Gtk.Dialog {
                 if (used != "" && used != "unused") {
                     continue;
                 }
-                Gtk.TreeIter iter;
-                disk_store.append (out iter);
-                disk_store.set (iter, 0, false, 1, row.get_str ("devpath"),
-                                2, "%s  %s  %s".printf (GuestConfig.human_size (row.get_int ("size")),
-                                                        row.get_str ("type"), row.get_str ("model")));
+                disks.append (new Ui.Row ({ row.get_str ("devpath"),
+                                            "%s  %s  %s".printf (GuestConfig.human_size (row.get_int ("size")),
+                                                                 row.get_str ("type"), row.get_str ("model")) }));
             }
-            if (rows.length > 0 && disk_store.iter_n_children (null) == 0) {
+            if (rows.length > 0 && disks.count == 0) {
                 Forms.say (message, "There are no unused disks. Wipe one on the Disks page first.");
             }
         });
@@ -1220,15 +1128,11 @@ public class CreatePoolDialog : Gtk.Dialog {
 
     private string[] chosen () {
         string[] picked = {};
-        disk_store.foreach ((model, path, iter) => {
-            bool on;
-            string dev;
-            model.get (iter, 0, out on, 1, out dev);
-            if (on) {
-                picked += dev;
+        foreach (var row in disks.all ()) {
+            if (row.on) {
+                picked += row.cell (0);
             }
-            return false;
-        });
+        }
         return picked;
     }
 
@@ -1250,7 +1154,7 @@ public class CreatePoolDialog : Gtk.Dialog {
             default: need = 1; break;
             }
             if (count > 0 && count < need) {
-                problem = "%s needs at least %d disks.".printf (raid_combo.get_active_text (), need);
+                problem = "%s needs at least %d disks.".printf (raid_combo.active_text, need);
             } else if (level == "single" && count > 1) {
                 problem = "A single-disk pool takes one disk.";
             }
