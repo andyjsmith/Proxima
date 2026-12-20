@@ -90,6 +90,10 @@ it does not. See [Audio and microphone](sharing/audio.md).
 copy carries it, so reinstall from the releases page. Running from source needs
 the icon theme installed separately.
 
+**Windows or consoles flicker or are drawn wrongly, on Linux or macOS.** Turn
+off **Hardware acceleration** on the Appearance page and restart. Proxima then
+draws without the GPU, which works with any driver but is slower.
+
 **Text is fuzzy or hinting does nothing.** The Appearance page names the live
 font backend. Only FreeType applies the hinting settings, and switching
 backends needs a restart.

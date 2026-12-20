@@ -179,6 +179,10 @@ public class SettingsDialog : Gtk.Dialog {
         check (grid, row++, "Draw the titlebar in the application", "use_header_bar",
                "Replaces the system titlebar with one GTK draws, so it matches the rest of the window. "
                + "Restart required.");
+#if !WINDOWS
+        check (grid, row++, "Hardware acceleration", "hardware_acceleration",
+               "Draw with the GPU. Turn it off if windows or consoles are drawn wrongly. Restart required.");
+#endif
 
         grid.attach (heading ("Text"), 0, row++, 2, 1);
         var backend = Theme.font_backend (out hinting_ok);

@@ -809,8 +809,14 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         }
     }
 
+    /* What is only read at startup, in one string to compare. */
+    private string restart_settings () {
+        return string.join ("|", config.get_string ("font_backend"), config.get_bool ("sw_decoders").to_string (),
+                            config.get_bool ("hardware_acceleration").to_string ());
+    }
+
     private void open_settings () {
-        var before = config.get_string ("font_backend") + "|" + config.get_string ("sw_decoders");
+        var before = restart_settings ();
         var dialog = new SettingsDialog (this, config);
         dialog.setting_changed.connect (() => {
             apply_appearance ();
@@ -819,9 +825,9 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         Ui.run (dialog);
         task_feed.interval = (uint) int64.max (1, config.get_int ("task_refresh_seconds"));
         task_feed.restart ();
-        var after = config.get_string ("font_backend") + "|" + config.get_string ("sw_decoders");
+        var after = restart_settings ();
         if (before != after) {
-            set_status ("Restart required for font backend / decoder changes");
+            set_status ("Restart required for this change to take effect");
         } else if (config.get_bool ("use_header_bar") != (header_bar != null)) {
             // GTK picks a window's decorations when it is created.
             set_status ("Restart required to change the titlebar");

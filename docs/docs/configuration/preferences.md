@@ -17,6 +17,7 @@ Change global Proxima preferences under **File > Preferences**. Per guest settin
 | Use the system theme                 | Use the native system theme, useful if you're on Linux and already have a GTK theme.                         |
 | Colours                              | Follow system, Light, or Dark.                                                                               |
 | Draw the titlebar in the application | Replaces the system titlebar with one Proxima draws, so it matches the rest of the window. Restart required. |
+| Hardware acceleration                | Linux and macOS. Draws with the GPU, on by default. Turn it off if things are drawn wrongly. Restart required. |
 
 ### Text
 

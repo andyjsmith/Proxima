@@ -15,6 +15,7 @@
   "font_name": "",
   "fullscreen_all_monitors": false,
   "guest_prefs": {},
+  "hardware_acceleration": true,
   "hint_metrics": false,
   "hint_style": "slight",
   "host": "",

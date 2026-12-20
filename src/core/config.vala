@@ -65,6 +65,7 @@ private const string DEFAULTS_JSON = """{
   "color_mode": "system",
   "use_system_theme": false,
   "use_header_bar": false,
+  "hardware_acceleration": true,
   "font_backend": "fontconfig",
   "font_name": "",
   "antialias": "grayscale",
@@ -319,7 +320,12 @@ public class Config : Object {
  * sw_decoders demotes GStreamer's hardware video decoders. A wedged D3D,
  * NVDEC or Vulkan decode session can break GPU decoding for other processes
  * until a reboot. GStreamer reads the ranks once, when spice-gtk first
- * initialises it on a streamed frame, so this has to be in place first. */
+ * initialises it on a streamed frame, so this has to be in place first.
+ *
+ * hardware_acceleration off makes GTK draw without the GPU, for a driver that
+ * gets it wrong. GTK picks its renderer with the first window. Not read on
+ * Windows, where GTK's GPU drawing leaves black boxes around parts of the
+ * window and the GTK that is shipped there has it off. */
 public const string[] HARDWARE_DECODERS = {
     "d3d11h264dec", "d3d12h264dec", "nvh264dec", "vulkanh264dec",
     "d3d11h265dec", "d3d12h265dec", "nvh265dec", "vulkanh265dec",
@@ -347,6 +353,12 @@ public void apply_environment (Config config) {
 #if WINDOWS
     // GTK 4 draws its own titlebars on Windows unless told not to.
     Environment.set_variable ("GTK_CSD", "0", false);
+#else
+    if (!config.get_bool ("hardware_acceleration")) {
+        // Not over a renderer somebody chose by hand.
+        Environment.set_variable ("GSK_RENDERER", "cairo", false);
+        info ("drawing without the GPU");
+    }
 #endif
     var backend = config.get_string ("font_backend");
     if (!config.get_bool ("use_system_theme")) {

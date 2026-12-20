@@ -47,6 +47,7 @@ If you must edit the file manually, ensure Proxima is closed. The running progra
 | `color_mode`       | `system`     | `system`, `light` or `dark`.                                |
 | `use_system_theme` | `false`      | Hand the interface to your desktop's theme.                 |
 | `use_header_bar`   | `false`      | Draw the titlebar in the application. Read once at startup. |
+| `hardware_acceleration` | `true`  | Draw with the GPU. Read once at startup, and not on Windows. |
 | `font_backend`     | `fontconfig` | `fontconfig`, `win32` or `default`. Read once at startup.   |
 | `font_name`        | `""`         | Empty means the theme's font.                               |
 | `antialias`        | `grayscale`  | `grayscale`, `none`, `default`. `subpixel` is read as `grayscale`. |
