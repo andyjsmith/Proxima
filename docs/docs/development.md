@@ -108,7 +108,7 @@ proxima.ico`).
 | Workflow | |
 | --- | --- |
 | `ci.yml` | Builds and runs the tests on Linux, and shellchecks the packaging scripts. |
-| `build.yml` | Standalone builds for all three platforms, uploaded as artifacts. Not run on push. Start it from **Actions > Build > Run workflow**, or put a `build-please` label on a pull request. |
+| `build.yml` | Standalone builds for all three platforms, on every push that touches more than documentation. Download them from the run's page under **Artifacts**. Kept for 14 days. A `build-please` label on a pull request builds it too. |
 | `release.yml` | Everything under Releasing. |
 
 ## Releasing

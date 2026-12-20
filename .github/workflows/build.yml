@@ -1,12 +1,17 @@
 name: Build
 
-# Deliberately not on push or pull_request: a standalone build of the whole
-# GTK, SPICE and GStreamer stack takes long enough, on three runners, that
-# nothing downstream of a commit should wait on it. Start one by hand from
-# Actions -> Build -> "Run workflow" (the branch picker there chooses what
-# gets built), or push a `build-please` label onto a pull request to have that
-# PR's head built.
+# A build of every push, to download and try: open the run under Actions ->
+# Build and take the one for your platform from Artifacts at the bottom.
+# Documentation alone builds nothing, and a newer push to the same branch
+# stops a build still going. Nothing waits on this: ci.yml is the quick check.
+#
+# It can also be started by hand with "Run workflow", and a `build-please`
+# label on a pull request builds that PR's head, for one from a fork.
 on:
+  push:
+    # Not tags: release.yml builds those itself.
+    branches: ["**"]
+    paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
   pull_request:
     types: [labeled]
@@ -14,7 +19,9 @@ on:
   workflow_call:
 
 concurrency:
-  group: build-${{ github.ref }}
+  # By workflow as well: called from a release, this must not stop, or be
+  # stopped by, a build of the same branch.
+  group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -29,7 +36,7 @@ jobs:
   linux:
     name: Linux
     # `labeled` fires for every label, so the one that means "build this" has
-    # to be checked here. Dispatched and release-called runs have no label and
+    # to be checked here. Pushed, dispatched and release-called runs have no label and
     # fall through the first clause.
     if: github.event_name != 'pull_request' || github.event.label.name == 'build-please'
     # Deliberately the oldest runner with a new enough GTK (4.14): the bundle
@@ -114,14 +121,14 @@ jobs:
 
       - name: Pack the bundle
         # tar, not the artifact's own zip: the executable bit has to survive.
-        run: tar -C build/dist -czf proxima-linux-x86_64-dist.tar.gz proxima
+        run: tar -C build/dist -czf proxima-linux-x86_64.tar.gz proxima
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-linux
-          path: proxima-linux-x86_64-dist.tar.gz
+          name: proxima-linux-x86_64
+          path: proxima-linux-x86_64.tar.gz
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
 
   windows:
     name: Windows
@@ -211,16 +218,14 @@ jobs:
             Write-Output "::warning::no H.264 decoder in the bundle; SPICE video will fall back"
           }
 
-      - name: Pack the bundle
-        shell: pwsh
-        run: tar -C build/dist -czf proxima-windows-x86_64-dist.tar.gz proxima
-
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-windows
-          path: proxima-windows-x86_64-dist.tar.gz
+          # The folder itself: the download is a zip to extract and run.
+          name: proxima-windows-x86_64
+          path: build/dist/proxima
+          include-hidden-files: true
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
 
   macos:
     name: macOS
@@ -302,7 +307,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-macos
+          name: proxima-macos-arm64
           path: Proxima.dmg
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14

@@ -108,20 +108,20 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: dist-linux
+          name: proxima-linux-x86_64
       - uses: actions/download-artifact@v8
         with:
-          name: dist-windows
+          name: proxima-windows-x86_64
+          path: work/windows/proxima
       - uses: actions/download-artifact@v8
         with:
-          name: dist-macos
+          name: proxima-macos-arm64
 
       - name: Unpack the bundles
         run: |
           set -euo pipefail
-          mkdir -p work/linux work/windows
-          tar -C work/linux -xzf proxima-linux-x86_64-dist.tar.gz
-          tar -C work/windows -xzf proxima-windows-x86_64-dist.tar.gz
+          mkdir -p work/linux
+          tar -C work/linux -xzf proxima-linux-x86_64.tar.gz
           test -x work/linux/proxima/proxima
           test -f work/windows/proxima/proxima.exe
           # The macOS build arrives as a finished disk image, which this job
