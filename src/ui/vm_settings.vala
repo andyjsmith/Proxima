@@ -244,6 +244,8 @@ public class VMSettingsDialog : Gtk.Dialog {
         return label;
     }
 
+    /* Every page, so the dialog fits a small screen. GTK on Windows also lets
+     * a window be dragged a titlebar's height below its minimum. */
     private static Gtk.Widget scrolled (Gtk.Widget child) {
         var scroll = new Gtk.ScrolledWindow ();
         scroll.set_policy (Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC);
@@ -898,7 +900,7 @@ public class VMSettingsDialog : Gtk.Dialog {
                              + "part of the VM's hardware, so it needs the VM stopped.");
         note.margin_top = 8;
         grid.attach (note, 0, 4, 2, 1);
-        return grid;
+        return scrolled (grid);
     }
 
     // -- edits -----------------------------------------------------------
@@ -993,7 +995,7 @@ public class VMSettingsDialog : Gtk.Dialog {
         var note = dim_note (text);
         note.margin_top = 8;
         grid.attach (note, 0, row, 2, 1);
-        return grid;
+        return scrolled (grid);
     }
 
     /* A path, not a switch, which is why it is local: the same string on

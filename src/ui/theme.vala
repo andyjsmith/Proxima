@@ -22,6 +22,9 @@ private const string COMPACT_CSS = """
 * { font-size: 12px; }
 
 button            { min-height: 0; min-width: 0; padding: 3px 10px; }
+/* GTK's dark theme marks these with a shade nobody can see. Laid over the
+ * background, so one that is pressed in still looks it. */
+button.flat:hover { background-image: image(alpha(currentColor, 0.12)); }
 entry             { min-height: 0; padding: 3px 6px; }
 combobox button   { padding: 2px 6px; }
 spinbutton        { min-height: 0; }
@@ -95,6 +98,9 @@ scrollbar slider  { min-width: 9px; min-height: 9px; }
 .console-status label       { color: #ffffff; }
 .console-status-title       { font-size: 15px; }
 .console-status button      { padding: 4px 14px; }
+
+/* Full screen is the whole screen, or the guest is asked for 2 pixels less. */
+window.fullscreen notebook.frame { border: none; }
 
 .fullscreen-bar {
     background-color: rgba(28, 31, 36, 0.94);
