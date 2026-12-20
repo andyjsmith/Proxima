@@ -130,6 +130,13 @@ public HashTable<string, string> apply (string? argv0 = null) {
     }
     var share = Path.build_filename (base_dir, "share");
     var data_dirs = Environment.get_variable ("XDG_DATA_DIRS");
+#if !WINDOWS
+    if (data_dirs == null || data_dirs == "") {
+        // What unset stands for. Without the system's file types there,
+        // gdk-pixbuf does not know an SVG icon for a picture.
+        data_dirs = "/usr/local/share:/usr/share";
+    }
+#endif
     var joined = data_dirs != null && data_dirs != "" ? share + Path.SEARCHPATH_SEPARATOR_S + data_dirs : share;
     Environment.set_variable ("XDG_DATA_DIRS", joined, true);
     applied.insert ("XDG_DATA_DIRS", joined);

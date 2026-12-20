@@ -28,6 +28,7 @@ void test_a_bundle_is_found_from_argv0_and_its_caches_relocated () {
     var dir = make_bundle ();
     Environment.unset_variable ("GDK_PIXBUF_MODULE_FILE");
     Environment.unset_variable ("GST_PLUGIN_SYSTEM_PATH_1_0");
+    Environment.unset_variable ("XDG_DATA_DIRS");
     var applied = Bundle.apply (Path.build_filename (dir, "proxima"));
     assert (Bundle.root () == dir);
 
@@ -47,6 +48,10 @@ void test_a_bundle_is_found_from_argv0_and_its_caches_relocated () {
     assert (Environment.get_variable ("GST_PLUGIN_SYSTEM_PATH_1_0")
             == Path.build_filename (dir, "lib", "gstreamer-1.0"));
     assert (Environment.get_variable ("XDG_DATA_DIRS").has_prefix (Path.build_filename (dir, "share")));
+#if !WINDOWS
+    // Added to the system's own, even where the desktop left them unsaid.
+    assert (Environment.get_variable ("XDG_DATA_DIRS").has_suffix (":/usr/local/share:/usr/share"));
+#endif
 
     // Nothing marked MISSING but what is genuinely absent from this one.
     var report = string.joinv ("\n", Bundle.report ());
