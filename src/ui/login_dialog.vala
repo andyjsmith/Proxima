@@ -57,7 +57,7 @@ public class TrustCertificateDialog : Ui.Dialog {
         var where = Markup.escape_text ("%s:%u".printf (host, port));
         title.set_markup (mismatch ? "<b>The certificate for %s is not the one you trusted.</b>".printf (where)
                                    : "<b>%s has not been seen before.</b>".printf (where));
-        title.wrap = true;
+        Ui.wrap (title);
         Ui.pack (text, title);
 
         var detail = new Gtk.Label (mismatch
@@ -68,7 +68,7 @@ public class TrustCertificateDialog : Ui.Dialog {
               + "fingerprint below against the server -- Datacenter > Certificates in the Proxmox web "
               + "interface shows the same value -- and it will be remembered for next time.");
         detail.xalign = 0;
-        detail.wrap = true;
+        Ui.wrap (detail);
         Ui.pack (text, detail);
         Ui.pack (box, text, true);
         return box;
@@ -108,7 +108,8 @@ public class TrustCertificateDialog : Ui.Dialog {
             var shown = new Gtk.Label (values[row]);
             shown.xalign = 0;
             shown.selectable = true;
-            shown.wrap = true;
+            // Half a fingerprint: sixteen "AB:" pairs to a line.
+            Ui.wrap (shown, int.min (values[row].char_count (), 48));
             shown.wrap_mode = Pango.WrapMode.CHAR;  // a fingerprint has no words
             shown.hexpand = true;
             if (row == 0 || labels[row] == "Trusted before") {
@@ -201,7 +202,7 @@ public class LoginDialog : Ui.Dialog {
         spinner = new Gtk.Spinner ();
         message = new Gtk.Label (null);
         message.xalign = 0;
-        message.wrap = true;
+        Ui.wrap (message);
         var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         Ui.pack (row, spinner);
         Ui.pack (row, message, true);

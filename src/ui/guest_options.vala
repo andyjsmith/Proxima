@@ -174,7 +174,7 @@ public class GuestOptionsDialog : Ui.Dialog {
         }
         message = new Gtk.Label (null);
         message.xalign = 0;
-        message.wrap = true;
+        Ui.wrap (message);
         Ui.border (message, 6);
         var box = get_content_area ();
         Ui.pack (box, notebook, true);

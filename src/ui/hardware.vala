@@ -78,7 +78,7 @@ public class HardwareDialog : Ui.Dialog {
 
         status = new Gtk.Label (null);
         status.xalign = 0;
-        status.wrap = true;
+        Ui.wrap (status);
         var box = get_content_area ();
         box.spacing = 6;
         Ui.border (box, 8);

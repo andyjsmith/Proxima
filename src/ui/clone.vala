@@ -88,7 +88,7 @@ public class CloneDialog : Ui.Dialog {
 
         message = new Gtk.Label (null);
         message.xalign = 0;
-        message.wrap = true;
+        Ui.wrap (message);
         message.add_css_class ("dim");
         Ui.pack (content, message);
 

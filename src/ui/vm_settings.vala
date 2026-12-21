@@ -179,7 +179,7 @@ public class VMSettingsDialog : Ui.Dialog {
         message = new Gtk.Label (null);
         message.xalign = 0;
         message.add_css_class ("dim");
-        message.wrap = true;
+        Ui.wrap (message);
         message.margin_start = 12;
         message.margin_end = 12;
         message.margin_bottom = 6;
@@ -239,7 +239,7 @@ public class VMSettingsDialog : Ui.Dialog {
     private static Gtk.Label dim_note (string text) {
         var label = new Gtk.Label (text);
         label.xalign = 0;
-        label.wrap = true;
+        Ui.wrap (label);
         label.add_css_class ("dim");
         return label;
     }
@@ -298,7 +298,7 @@ public class VMSettingsDialog : Ui.Dialog {
         if (running) {
             var warning = new Gtk.Label (null);
             warning.xalign = 0;
-            warning.wrap = true;
+            Ui.wrap (warning);
             warning.set_markup ("<span foreground='#e0913a'>The VM is running. Processors, memory and display "
                                 + "can only be changed while it is stopped.</span>");
             grid.attach (warning, 0, row++, 2, 1);

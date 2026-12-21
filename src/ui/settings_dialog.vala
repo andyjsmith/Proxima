@@ -84,10 +84,7 @@ public class SettingsDialog : Ui.Dialog {
     private static Gtk.Label note (string text) {
         var label = new Gtk.Label (text);
         label.xalign = 0;
-        label.wrap = true;
-        // As narrow as it gets: GTK works out how tall a window must be from
-        // its narrowest, and a window opens shorter than that otherwise.
-        label.width_chars = int.min (text.char_count (), 60);
+        Ui.wrap (label, int.min (text.char_count (), 60));
         label.add_css_class ("dim");
         return label;
     }
@@ -205,7 +202,7 @@ public class SettingsDialog : Ui.Dialog {
 
         var status = new Gtk.Label (null);
         status.xalign = 0;
-        status.wrap = true;
+        Ui.wrap (status);
         if (hinting_ok) {
             status.add_css_class ("dim");
             status.label = "Backend: %s. Hinting active.".printf (backend);

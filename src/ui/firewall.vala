@@ -56,7 +56,7 @@ public class FirewallDialog : Ui.Dialog {
         notebook.append_page (options_page (), new Gtk.Label ("Options"));
         status = new Gtk.Label (null);
         status.xalign = 0;
-        status.wrap = true;
+        Ui.wrap (status);
         Ui.border (status, 6);
         var box = get_content_area ();
         Ui.pack (box, notebook, true);

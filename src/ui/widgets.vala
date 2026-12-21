@@ -7,6 +7,18 @@
 
 namespace Proxima.Ui {
 
+// -- text ------------------------------------------------------------------
+
+/* Wrap a label, but never to less than `chars` across. GTK works out how
+ * tall a window must be from its narrowest, and a wrapping label is as
+ * narrow as its longest word -- or one letter, where it may break anywhere.
+ * Without this a dialog opens taller than its text needs, or than the
+ * screen, with its buttons off the bottom. */
+public void wrap (Gtk.Label label, int chars = 40) {
+    label.wrap = true;
+    label.width_chars = chars;
+}
+
 // -- boxes -----------------------------------------------------------------
 
 private void place (Gtk.Box box, Gtk.Widget child, bool expand, bool fill, int padding) {

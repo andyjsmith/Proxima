@@ -85,11 +85,8 @@ public class FormGrid : Gtk.Grid {
     public Gtk.Label add_note (string text) {
         var label = new Gtk.Label (text);
         label.xalign = 0;
-        label.wrap = true;
         label.max_width_chars = 60;
-        // As narrow as it gets: GTK works out how tall a window must be from
-        // its narrowest, and a window opens shorter than that otherwise.
-        label.width_chars = int.min (text.char_count (), 60);
+        Ui.wrap (label, int.min (text.char_count (), 60));
         label.add_css_class ("dim-label");
         attach (label, 0, row++, 2, 1);
         return label;
@@ -536,7 +533,7 @@ public abstract class Wizard : Ui.Dialog {
 
         message = new Gtk.Label (null);
         message.xalign = 0;
-        message.wrap = true;
+        Ui.wrap (message);
         message.hexpand = true;
         var cancel = new Gtk.Button.with_label ("Cancel");
         cancel.clicked.connect (() => response (Ui.Answer.CANCEL));

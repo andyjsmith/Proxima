@@ -93,7 +93,7 @@ public class UsbDeviceDialog : Ui.Dialog {
         }
         note = new Gtk.Label (null);
         note.xalign = 0;
-        note.wrap = true;
+        Ui.wrap (note);
         note.add_css_class ("dim");
         Ui.pack (content, note);
 
@@ -136,7 +136,7 @@ public class UsbDeviceDialog : Ui.Dialog {
                                     + "below either way, but connecting one will fail. Proxima's installer can put "
                                     + "it on for you, or:");
         detail.xalign = 0;
-        detail.wrap = true;
+        Ui.wrap (detail);
         Ui.pack (text, detail);
         var link = new Gtk.LinkButton.with_label (Usb.USBDK_RELEASES, "Download UsbDk");
         link.halign = Gtk.Align.START;
@@ -188,7 +188,7 @@ public class UsbDeviceDialog : Ui.Dialog {
         Ui.border (box, 8);
         var label = new Gtk.Label (device.label);
         label.xalign = 0;
-        label.wrap = true;
+        Ui.wrap (label, int.min (device.label.char_count (), 40));
         label.hexpand = true;
         Ui.pack (box, label, true);
 
@@ -260,12 +260,12 @@ public class UsbPlugPrompt : Ui.Dialog {
         Ui.pack (text, heading);
         var detail = new Gtk.Label (device_label);
         detail.xalign = 0;
-        detail.wrap = true;
+        Ui.wrap (detail);
         Ui.pack (text, detail);
         var explain = new Gtk.Label ("Connecting it hands the device to %s and takes it away from this computer "
                                      .printf (guest_label) + "until the console is closed.");
         explain.xalign = 0;
-        explain.wrap = true;
+        Ui.wrap (explain);
         explain.add_css_class ("dim");
         Ui.pack (text, explain);
         remember = new Gtk.CheckButton.with_label ("Stop asking about USB devices");

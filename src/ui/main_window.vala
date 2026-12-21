@@ -4935,7 +4935,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         Ui.border (content, 12);
         var heading = new Gtk.Label (message);
         heading.xalign = 0;
-        heading.wrap = true;
+        Ui.wrap (heading);
         Ui.pack (content, heading);
         var ask = new Gtk.Label ("Type %s to confirm:".printf (expected));
         ask.xalign = 0;
