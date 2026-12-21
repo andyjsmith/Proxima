@@ -166,6 +166,25 @@ FunctionEnd
 
 Section "Proxima" SecMain
   SectionIn RO
+
+  ; Over an earlier version, take its files out first: copying on top would
+  ; leave behind whatever this one no longer has -- all of 1.0's Python
+  ; runtime (_internal), and libraries or plugins dropped since.
+  ;
+  ; Only where Proxima is already installed, and only what a bundle puts
+  ; there: the folder is the user's choice and may hold other things.
+  ${If} ${FileExists} "$INSTDIR\${APPEXE}"
+  ${AndIf} ${FileExists} "$INSTDIR\uninstall.exe"
+    DetailPrint "Removing the previous version's files..."
+    RMDir /r "$INSTDIR\_internal"
+    RMDir /r "$INSTDIR\lib"
+    RMDir /r "$INSTDIR\libexec"
+    RMDir /r "$INSTDIR\share"
+    RMDir /r "$INSTDIR\etc"
+    RMDir /r "$INSTDIR\licenses"
+    Delete "$INSTDIR\*.dll"
+  ${EndIf}
+
   SetOutPath "$INSTDIR"
   ; The whole bundle: the executable, the GTK libraries, the typelibs, the
   ; pixbuf loaders, the GStreamer plugins and the icon themes.

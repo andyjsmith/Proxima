@@ -22,10 +22,14 @@ Windows. See [USB redirection](../sharing/usb-redirection.md) for more informati
 
 | Type                 | File                                    | Description                                                                      |
 | -------------------- | --------------------------------------- | -------------------------------------------------------------------------------- |
-| Universal (AppImage) | `Proxima-<version>-x86_64.AppImage`     | Any supported distribution. `chmod +x` it and run it.                            |
+| Universal (AppImage) | `Proxima-<version>-x86_64.AppImage`     | Any distribution listed below. `chmod +x` it and run it.                         |
 | Debian package       | `proxima_<version>_amd64.deb`           | Debian, Ubuntu, etc. `sudo apt install ./proxima_<version>_amd64.deb`            |
 | RPM package          | `proxima-<version>-1.x86_64.rpm`        | Fedora, RHEL, openSUSE, etc. `sudo dnf install ./proxima-<version>-1.x86_64.rpm` |
 | Portable archive     | `proxima-<version>-linux-x86_64.tar.gz` | Unpack anywhere and run `./proxima`                                              |
+
+The Linux packages need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40,
+RHEL 10, or anything later. They do not start on older releases such as Ubuntu
+22.04, Debian 12 or RHEL 9.
 
 USB redirection on Linux needs read and write access to the device node. See
 [USB redirection](../sharing/usb-redirection.md) for more information.
