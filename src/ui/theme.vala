@@ -115,6 +115,7 @@ scrollbar slider  { min-width: 9px; min-height: 9px; }
 .console-status label       { color: #ffffff; }
 .console-status-title       { font-size: 15px; }
 .console-status button      { padding: 4px 14px; }
+.console-status button label { color: inherit; }
 
 /* Full screen is the whole screen, or the guest is asked for 2 pixels less. */
 window.fullscreen notebook.frame { border: none; }

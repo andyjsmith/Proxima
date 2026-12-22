@@ -159,6 +159,12 @@ if spice.found()
     ui_vala_args += ['--define=HAVE_GST']
   endif
 endif
+# Slipstream, for VMs whose node shares them that way.
+slip = cc.find_library('slipstream', has_headers: 'slipstream.h', required: get_option('slipstream'))
+if slip.found()
+  ui_deps += slip
+  ui_vala_args += ['--define=HAVE_SLIPSTREAM', '--pkg', 'slipstream']
+endif
 if is_windows
   # Dark titlebars, and ShellExecute for opening folders.
   ui_deps += [cc.find_library('dwmapi'), cc.find_library('shell32')]
@@ -273,6 +279,10 @@ if spice.found()
     'src/ui/spice_display.vala',
     'src/ui/spice_console.vala',
   )
+endif
+
+if slip.found()
+  ui_sources += files('src/ui/slip_console.vala')
 endif
 
 if is_windows

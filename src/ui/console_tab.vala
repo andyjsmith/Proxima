@@ -98,6 +98,8 @@ public class ConsoleTabLabel : Gtk.Box {
             tooltip = "Serial console: text only, with selectable output";
         } else if (protocol == "vnc") {
             tooltip = "VNC: no guest resize, clipboard or audio";
+        } else if (protocol == "slipstream") {
+            tooltip = "Slipstream";
         } else if (protocol != null && protocol != "") {
             tooltip = "SPICE";
         } else {

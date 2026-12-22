@@ -55,7 +55,8 @@ public class VMSettingsDialog : Ui.Dialog {
         { "enabled", "Enabled" },
     };
     private const Theme.Choice[] PROTOCOL_CHOICES = {
-        { "default", "Default  -  SPICE when the display supports it" },
+        { "default", "Default  -  the best the VM offers" },
+        { "spice", "SPICE  -  or VNC where the display has none" },
         { "vnc", "VNC only" },
     };
     // "Default" is already serial for a container; "serial" pins it there
@@ -963,8 +964,8 @@ public class VMSettingsDialog : Ui.Dialog {
                container
                    ? "Which console to open. Serial is a real text terminal; VNC is a picture of one, and worth "
                      + "setting for a container whose serial console misbehaves."
-                   : "Which console protocol to open. VNC only is worth setting for a guest whose SPICE display "
-                     + "misbehaves.");
+                   : "Which console protocol to open. The default is Slipstream where the node shares this VM that "
+                     + "way, then SPICE where the display supports it, then VNC.");
 
         row = group (grid, row, "This computer only",
                      "Kept in this machine's settings. Each of these is about hardware you are sitting in front "

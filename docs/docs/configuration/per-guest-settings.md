@@ -17,9 +17,9 @@ summary. The **Proxmox Manager** tab includes Proxima-specific settings for that
 
 | Setting            | Values            |                                                                                                                               |
 | ------------------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Clipboard          | Enabled, Disabled | Share the clipboard both ways. Needs a SPICE console and `spice-vdagent` in the guest.                                        |
+| Clipboard          | Enabled, Disabled | Share the clipboard both ways. Needs a SPICE or Slipstream console and `spice-vdagent` in the guest.                                        |
 | File drag and drop | Enabled, Disabled | Accept files dragged onto the console and send them to the guest. See [File drag and drop](../sharing/file-drag-and-drop.md). |
-| Protocol           | Default, VNC only | Which console to open. Containers get Default, Serial only and VNC only instead.                                              |
+| Protocol           | Default, SPICE, VNC only | Which console to open. Default is Slipstream where the node shares the VM that way, then SPICE, then VNC. Containers get Default, Serial only and VNC only instead. |
 
 Clipboard sharing is one switch rather than one per direction, because SPICE
 exposes this only as a binary value: shared both ways or not at all.

@@ -72,6 +72,9 @@ public class GuestView : Gtk.Widget {
     public bool keyboard_grabbed { get; private set; }
     public bool pointer_grabbed { get; private set; }
 
+    /* Every change is a finished frame, so there is nothing to wait for. */
+    public bool whole_frames { get; set; }
+
     private GuestPicture screen = new GuestPicture ();
     private uint redraw_source;
     private int64 waiting_since;
@@ -208,6 +211,10 @@ public class GuestView : Gtk.Widget {
      * step of it and holds up the rest. Waiting for a lull shows whole
      * frames; a guest that never pauses is still drawn at a steady rate. */
     private void redraw_soon () {
+        if (whole_frames) {
+            queue_draw ();
+            return;
+        }
         if (redraw_source != 0) {
             if (get_monotonic_time () - waiting_since >= LONGEST_WAIT_US) {
                 Source.remove (redraw_source);

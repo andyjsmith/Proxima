@@ -533,7 +533,14 @@ public class GuestSummary : Ui.ScrolledPage {
 
     private void describe_console (Guest shown) {
         string text;
-        if (shown.spice_capable == Tristate.YES) {
+#if HAVE_SLIPSTREAM
+        var slip = shown.slip_capable;
+#else
+        var slip = false;
+#endif
+        if (slip) {
+            text = "Slipstream";
+        } else if (shown.spice_capable == Tristate.YES) {
             text = "SPICE";
         } else if (shown.spice_capable == Tristate.UNKNOWN) {
             text = "SPICE (unrecognised display type)";
@@ -617,6 +624,7 @@ public class GuestSummary : Ui.ScrolledPage {
         shown.config = config;
         shown.display = config.get_str ("vga");
         shown.spice_capable = vga_is_spice (shown.display);
+        shown.slip_capable = args_have_slipstream (config.get_str ("args"));
         shown.config_loaded = true;
         describe_console (shown);
         set_value ("cpu", processors_text (shown));

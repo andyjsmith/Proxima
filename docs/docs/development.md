@@ -24,7 +24,7 @@ src/
               metadata stored in guest notes, guest config building
   console/    the RFB (VNC) client, websocket, VT emulator, termproxy
   ui/         main window, sidebar, tabs, dialogs, consoles, full screen
-  vapi/       bindings for the few C helpers and the build config
+  vapi/       bindings for the few C helpers, libslipstream and the build config
   main.vala   the entry point
 tests/        GLib logic tests of everything under core, api and console
 packaging/    bundle scripts, installer script, icons, plugin list
@@ -42,6 +42,14 @@ meson compile -C build/debug
 ./build/debug/proxima --logs       print the log directory and exit
 ./build/debug/proxima --fontconfig force the FreeType font backend
 ```
+
+Slipstream consoles are built when `slipstream.h` and `libslipstream` are found,
+and left out otherwise; `-Dslipstream=enabled` insists. They come from
+[Slipstream's releases](https://github.com/andyjsmith/slipstream/releases) or its
+`crates/capi`. For a copy that is not installed, set `CPATH` and `LIBRARY_PATH`
+while building and `LD_LIBRARY_PATH` while running. The library is
+GPL-2.0-or-later, which a build that includes it has to follow as a whole. No
+released package does so far.
 
 Point `PROXIMA_CONFIG_DIR` at a scratch directory to keep a test run away from
 your real connections, and `PROXIMA_LOG_DIR` to keep its logs apart too.

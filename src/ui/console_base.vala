@@ -203,7 +203,7 @@ public interface ShortcutHost : Gtk.Widget {
 }
 
 public abstract class ConsoleView : Gtk.Box {
-    /* "spice", "vnc", "serial", or "offline" for a placeholder. */
+    /* "slipstream", "spice", "vnc", "serial", or "offline" for a placeholder. */
     public string protocol { get; construct; default = "offline"; }
     public string guest_key { get; construct; default = ""; }
     public string title { get; construct set; default = "console"; }

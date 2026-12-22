@@ -531,6 +531,34 @@ void test_spice_proxy_falls_back_and_unescapes_the_ca () {
     assert_cmpstr (seen[2].body, CompareOperator.EQ, "");
 }
 
+void test_a_node_has_an_address_and_a_fingerprint () {
+    ProxmoxApi api;
+    var server = trusted_server (out api);
+    if (server == null) {
+        return;
+    }
+    server.route ("GET /api2/json/version", new Reply (200, "{\"data\":{}}"));
+    server.route ("GET /api2/json/cluster/status", new Reply (200, """{"data":[{"type":"cluster","name":"one"},
+        {"type":"node","name":"one","ip":"10.0.0.1","local":1},{"type":"node","name":"two","ip":"10.0.0.2","local":0}]}"""));
+    server.route ("GET /api2/json/nodes/one/certificates/info", new Reply (200,
+        """{"data":[{"filename":"pve-root-ca.pem","fingerprint":"00:11"},{"filename":"pve-ssl.pem","fingerprint":"AA:BB"}]}"""));
+    server.route ("GET /api2/json/nodes/two/certificates/info", new Reply (200,
+        """{"data":[{"filename":"pveproxy-ssl.pem","fingerprint":"CC:DD"},{"filename":"pve-ssl.pem","fingerprint":"AA:BB"}]}"""));
+    try {
+        api.restore_ticket ("root@pam", "PVE:x", null);
+    } catch (ApiError e) {
+        error ("%s", e.message);
+    }
+    // The node this client talks to is reached the way it already is.
+    assert_cmpstr (api.node_address ("one"), CompareOperator.EQ, "127.0.0.1");
+    assert_cmpstr (api.node_address ("two"), CompareOperator.EQ, "10.0.0.2");
+    assert_cmpstr (api.node_address ("three"), CompareOperator.EQ, "three");
+    assert_cmpstr (api.node_fingerprint ("one"), CompareOperator.EQ, "aabb");
+    assert_cmpstr (api.node_fingerprint ("two"), CompareOperator.EQ, "ccdd");
+    assert_cmpstr (api.node_fingerprint ("three"), CompareOperator.EQ, "");
+    server.stop ();
+}
+
 void test_a_failed_task_brings_its_log () {
     ProxmoxApi api;
     var server = trusted_server (out api);
@@ -577,6 +605,7 @@ int main (string[] args) {
     Test.add_func ("/client/two-factor-is-a-question", test_two_factor_is_a_question);
     Test.add_func ("/client/http-errors-say-what-went-wrong", test_http_errors_say_what_went_wrong);
     Test.add_func ("/client/spice-proxy-falls-back-and-unescapes-the-ca", test_spice_proxy_falls_back_and_unescapes_the_ca);
+    Test.add_func ("/client/a-node-has-an-address-and-a-fingerprint", test_a_node_has_an_address_and_a_fingerprint);
     Test.add_func ("/client/a-failed-task-brings-its-log", test_a_failed_task_brings_its_log);
     return Test.run ();
 }

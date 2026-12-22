@@ -391,6 +391,8 @@ public class Guest : Object {
      * vga_is_spice() gives it. Whether the config was read at all is
      * config_loaded's job. */
     public Tristate spice_capable { get; set; default = Tristate.UNKNOWN; }
+    /* The node shares this VM's screen over Slipstream. */
+    public bool slip_capable { get; set; }
     public bool config_loaded { get; set; }
     /* Proxmox's delete guard. UNKNOWN until the config has been read. */
     public Tristate @protected { get; set; default = Tristate.UNKNOWN; }
@@ -651,6 +653,23 @@ private const string[] NON_SPICE_VGA_PREFIXES = { "std", "cirrus", "vmware", "no
 
 private string vga_type (string vga_value) {
     return vga_value.split (",")[0].strip ().down ();
+}
+
+/* Whether a VM's own arguments give QEMU the display that Slipstream reads,
+ * which is what "slip-proxmox on" puts there. */
+public bool args_have_slipstream (string? args) {
+    string[] words = {};
+    foreach (var word in (args ?? "").split (" ")) {
+        if (word != "") {
+            words += word;
+        }
+    }
+    for (int i = 0; i + 1 < words.length; i++) {
+        if (words[i] == "-display" && (words[i + 1] == "dbus" || words[i + 1].has_prefix ("dbus,"))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Whether a 'vga' setting implies a SPICE display. UNKNOWN is an adapter this

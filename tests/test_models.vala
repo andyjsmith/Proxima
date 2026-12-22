@@ -23,6 +23,18 @@ void test_vga_is_spice () {
     assert (vga_is_spice ("some-future-gpu") == Tristate.UNKNOWN);
 }
 
+void test_args_have_slipstream () {
+    // What "slip-proxmox on" writes, alone and beside somebody's own.
+    assert (args_have_slipstream ("-display dbus,p2p=yes,audiodev=slipaudio -audiodev dbus,id=slipaudio"));
+    assert (args_have_slipstream ("-cpu host  -display dbus,p2p=yes"));
+    assert (args_have_slipstream ("-display dbus"));
+    assert (!args_have_slipstream ("-display none"));
+    assert (!args_have_slipstream ("-audiodev dbus,id=x"));
+    assert (!args_have_slipstream ("-name dbus,x -display"));
+    assert (!args_have_slipstream (""));
+    assert (!args_have_slipstream (null));
+}
+
 void test_vga_head_limit () {
     // Plain 'qxl' is already four heads.
     assert (vga_head_limit ("qxl") == 4);
@@ -192,6 +204,7 @@ int main (string[] args) {
     Test.add_func ("/models/parse-real-info-spice", test_parse_real_info_spice);
     Test.add_func ("/models/unrecognised-replies-mean-cannot-tell", test_unrecognised_replies_mean_cannot_tell);
     Test.add_func ("/models/guest-from-api", test_guest_from_api);
+    Test.add_func ("/models/args-have-slipstream", test_args_have_slipstream);
     Test.add_func ("/models/node-status", test_node_status);
     Test.add_func ("/models/human-age", test_human_age);
     Test.add_func ("/models/split-host", test_split_host);

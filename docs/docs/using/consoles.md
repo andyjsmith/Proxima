@@ -13,11 +13,12 @@ The console view can be split horizontally or vertically to display two guests a
 
 ## Protocol selection
 
-| Guest                   | Default | Alternative |
-| ----------------------- | ------- | ----------- |
-| VM with a SPICE display | SPICE   | VNC         |
-| VM without one          | VNC     | none        |
-| Container               | Serial  | VNC         |
+| Guest                                     | Default    | Alternative |
+| ----------------------------------------- | ---------- | ----------- |
+| VM its node shares over [Slipstream](#slipstream) | Slipstream | SPICE, VNC  |
+| VM with a SPICE display                   | SPICE      | VNC         |
+| VM without one                            | VNC        | none        |
+| Container                                 | Serial     | VNC         |
 
 A VM has a SPICE display when its display (`vga`) is one of the SPICE (`qxl`) values or VirtIO-GPU.
 Anything else gets VNC through Proxmox's `vncproxy` websocket. The adapter
@@ -38,6 +39,36 @@ client. Turn the check off in **Preferences > Console > Check for other SPICE
 clients**.
 
 ![Already in use dialog](/img/screenshots/already_in_use.png)
+
+## Slipstream
+
+[Slipstream](https://github.com/andyjsmith/slipstream) sends a VM's screen as
+H.264 video straight from the node, with exact pixels once a part of the
+picture stops moving. It suits video and animation, and connections slower than
+a LAN. Sound, clipboard and auto-resize work; USB, folders, file drag and drop,
+the microphone and smartcards still need SPICE.
+
+It takes three things:
+
+1. The `slip-proxmox` package on the node, and UDP port 47800 reachable from
+   this computer. The connection goes to the node itself, not through the web
+   interface's port.
+2. The VM switched on for it, once, as root on the node: `slip-proxmox on ID`.
+   This takes effect the next time the VM is started.
+3. A Proxima built with `libslipstream`. See [Development](../development.md).
+
+Nothing is installed in the guest, except that the clipboard needs
+`spice-vdagent` and a display with `clipboard=vnc`. Text copied in a Wayland
+program may stay inside the guest, because that agent watches the X11
+clipboard.
+
+There is no second login. The node asks Proxmox whether the account
+you are connected with may use this VM's console, and it is recognised by the certificate
+Proxmox reports for it. If it does not answer, the console opens with SPICE or
+VNC instead, and the reason is shown with the protocol.
+
+One client at a time holds a VM, and the last one to connect gets it. The other is
+offered to take it back.
 
 ## Container serial console
 
@@ -61,7 +92,7 @@ guests with no setting saved already.
 
 What it does depends on the protocol.
 
-**On SPICE** it changes what the guest is asked to render. For example, 200% will tell SPICE to render at half of the width of your screen/console and then will scale up by 200%.
+**On SPICE and Slipstream** it changes what the guest is asked to render. For example, 200% will tell the guest to render at half of the width of your screen/console and then will scale up by 200%.
 
 **On VNC** it magnifies what arrives, because RFB gives a client no way to ask
 for a different resolution. Useful for reading a small guest on a large screen. If the magnified picture is
@@ -73,7 +104,8 @@ under Ctrl+plus and Ctrl+minus.
 Two related switches sit in the same menu and in **Preferences > Console**:
 
 - **Auto-resize Guest** asks the guest to match its resolution to the window.
-  SPICE only, and it needs `spice-vdagent` running in the guest.
+  On SPICE it needs `spice-vdagent` running in the guest. On Slipstream the
+  display has to be VirtIO-GPU. VNC cannot do it.
 - **Scale to Fit** shrinks or stretches the picture to the tab instead of
   scrolling it.
 
@@ -101,7 +133,7 @@ Ctrl+Alt+Del is a toolbar button. Additional key combinations are available unde
 
 ## View only
 
-**View > View Only** allows you to view without sending keyboard or mouse to the guest. Useful for multiple access to the same VM over VNC (SPICE is still restricted to only one connection).
+**View > View Only** allows you to view without sending keyboard or mouse to the guest. Useful for multiple access to the same VM over VNC (SPICE and Slipstream are still restricted to only one connection).
 
 ## Keyboard grabs
 

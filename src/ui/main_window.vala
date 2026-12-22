@@ -80,6 +80,10 @@ public class MainWindow : Gtk.Window, ShortcutHost {
 
     // Choices made for one tab, forgotten when it closes: the protocol it
     // was switched to, view-only, and the status bar's switches.
+    // Guests whose Slipstream console did not open; they get another until the
+    // tab closes or somebody asks for it again.
+    private HashTable<string, string> slip_failed = new HashTable<string, string> (str_hash, str_equal);
+    private GenericSet<string> force_slip = new GenericSet<string> (str_hash, str_equal);
     private GenericSet<string> force_vnc = new GenericSet<string> (str_hash, str_equal);
     private GenericSet<string> force_spice = new GenericSet<string> (str_hash, str_equal);
     private GenericSet<string> force_serial = new GenericSet<string> (str_hash, str_equal);
@@ -1360,13 +1364,17 @@ public class MainWindow : Gtk.Window, ShortcutHost {
                     console.set_switch (name, guest_switch (guest, name));
                 }
             }
-            if (!force_vnc.contains (key) && !force_spice.contains (key) && !force_serial.contains (key)) {
+            if (!force_vnc.contains (key) && !force_spice.contains (key) && !force_serial.contains (key)
+                && !force_slip.contains (key)) {
                 var setting = guest.settings.lookup ("protocol") ?? "default";
                 bool mismatch;
                 if (guest.is_container) {
                     mismatch = console.protocol != (setting == "vnc" ? "vnc" : "serial");
                 } else if (setting == "vnc") {
                     mismatch = console.protocol != "vnc";
+                } else if (setting != "spice" && can_use_slip (guest) && !slip_failed.contains (key)
+                           && !config.get_bool ("prefer_vnc")) {
+                    mismatch = console.protocol != "slipstream";
                 } else {
                     mismatch = console.protocol != "spice" && can_use_spice (guest) && !config.get_bool ("prefer_vnc");
                 }
@@ -2416,6 +2424,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         if (!guest.is_container) {
             guest.display = fresh.get_str ("vga");
             guest.spice_capable = vga_is_spice (guest.display);
+            guest.slip_capable = args_have_slipstream (fresh.get_str ("args"));
         }
         guest.settings = Notes.settings_of (fresh.get_str ("description"));
         guest.settings_loaded = true;
@@ -2858,6 +2867,11 @@ public class MainWindow : Gtk.Window, ShortcutHost {
 
     // -- consoles --------------------------------------------------------
 
+#if HAVE_SLIPSTREAM
+    private const bool SLIP_AVAILABLE = true;
+#else
+    private const bool SLIP_AVAILABLE = false;
+#endif
 #if HAVE_SPICE
     private const bool SPICE_AVAILABLE = true;
 #else
@@ -2879,6 +2893,8 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         public string[] headers = {};
         public string password = "";
         public string reason = "";
+        public string address = "";
+        public string fingerprint = "";
         public TermProxy.Session? session;
         public int clients;
         public string[] addresses = {};
@@ -2961,6 +2977,8 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         choices.forced_vnc = force_vnc.contains (key);
         choices.forced_spice = force_spice.contains (key);
         choices.forced_serial = force_serial.contains (key);
+        choices.forced_slip = force_slip.contains (key);
+        choices.slip_failure = slip_failed.lookup (key) ?? "";
         choices.protocol_setting = guest.settings.lookup ("protocol") ?? "default";
         choices.prefer_vnc = config.get_bool ("prefer_vnc");
         choices.check_occupancy = !takeover && (config.get ("spice_session_check") == null
@@ -2989,6 +3007,8 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         public bool forced_vnc;
         public bool forced_spice;
         public bool forced_serial;
+        public bool forced_slip;
+        public string slip_failure = "";
         public string protocol_setting = "default";
         public bool prefer_vnc;
         public bool check_occupancy;
@@ -3025,6 +3045,11 @@ public class MainWindow : Gtk.Window, ShortcutHost {
      * say "VNC" are not here: Reopen with SPICE exists to overrule them. */
     private bool can_use_spice (Guest? guest) {
         return SPICE_AVAILABLE && guest != null && !guest.is_container && guest.spice_capable != Tristate.NO;
+    }
+
+    /* Whether the node shares this VM over Slipstream. */
+    private static bool can_use_slip (Guest? guest) {
+        return SLIP_AVAILABLE && guest != null && !guest.is_container && guest.slip_capable;
     }
 
     /* How many *other* clients hold a guest's SPICE session; -1 for "could
@@ -3099,6 +3124,22 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             }
         }
         var prefer_vnc = choices.prefer_vnc && !choices.forced_spice;
+        // The VM was switched on for it by hand, on its node: that is a
+        // choice too, and comes before the defaults for a display.
+        if (can_use_slip (guest) && !choices.forced_vnc && !choices.forced_spice) {
+            if (choices.forced_slip || (choices.protocol_setting != "vnc" && choices.protocol_setting != "spice"
+                                        && !choices.prefer_vnc && choices.slip_failure == "")) {
+                var plan = new ConsolePlan ();
+                plan.protocol = "slipstream";
+                plan.address = "%s/%lld".printf (api.node_address (guest.node), guest.vmid);
+                plan.fingerprint = api.node_fingerprint (guest.node);
+                guest.console_note = "";
+                return plan;
+            }
+            if (choices.slip_failure != "") {
+                reason = "Slipstream did not work: %s".printf (choices.slip_failure);
+            }
+        }
         var spice_possible = SPICE_AVAILABLE && !guest.is_container && !choices.forced_vnc && !settings_vnc
                              && !prefer_vnc;
         if (choices.forced_vnc && !guest.is_container) {
@@ -3303,6 +3344,26 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             console_failed (guest, "this build has no SPICE support");
             return;
 #endif
+        } else if (plan.protocol == "slipstream") {
+#if HAVE_SLIPSTREAM
+            var options = new SlipConsoleOptions ();
+            options.api = api;
+            options.address = plan.address;
+            options.fingerprint = plan.fingerprint;
+            options.scale_to_fit = scaling;
+            options.console_scale = console_scale;
+            options.auto_resize = pref_bool (key, "auto_resize", "auto_resize");
+            options.share_clipboard = guest_switch (guest, "clipboard");
+            options.play_audio = (config.get ("enable_audio") == null || config.get_bool ("enable_audio"))
+                                 && guest_switch (guest, "audio");
+            options.view_only = view_only;
+            var slip = new SlipConsole (key, guest.name, options);
+            slip.never_opened.connect ((reason) => slip_never_opened (key, slip, reason));
+            console = slip;
+#else
+            console_failed (guest, "this build has no Slipstream support");
+            return;
+#endif
         } else if (plan.protocol == "serial") {
             var serial = new SerialConsole (key, plan.session, transport, guest.name, pref_font_size (key),
                                             Vt.DEFAULT_SCROLLBACK, view_only);
@@ -3328,6 +3389,18 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             set_status ("%s: no SPICE audio device (add audio0: device=ich9-intel-hda,driver=spice in Proxmox)"
                         .printf (guest.label));
         }
+    }
+
+    /* Its port may be closed on the way, or the service not running. Another
+     * protocol is better than an error, unless this one was asked for. */
+    private void slip_never_opened (string key, ConsoleView console, string reason) {
+        var guest = sidebar.guests.lookup (key);
+        if (guest == null || consoles.lookup (key) != console || guest.status != "running" || force_slip.contains (key)) {
+            return;
+        }
+        info ("%s: Slipstream did not open: %s", guest.label, reason);
+        slip_failed.insert (key, reason);
+        open_console (key, true);
     }
 
     /* Every signal a console raises, pointed at its guest. */
@@ -3440,6 +3513,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
     private void use_vnc (string key) {
         force_vnc.add (key);
         force_spice.remove (key);
+        force_slip.remove (key);
         var guest = sidebar.guests.lookup (key);
         set_status ("%s: opening on VNC...".printf (guest != null ? guest.label : key));
         open_console (key, true);
@@ -3631,12 +3705,20 @@ public class MainWindow : Gtk.Window, ShortcutHost {
                 force_serial.add (key);
                 set_status ("Reopening on the serial console...");
             }
-        } else if (console.protocol == "spice") {
+        } else if (next_protocol (console, guest) == "VNC") {
             force_vnc.add (key);
             force_spice.remove (key);
+            force_slip.remove (key);
             set_status ("Reopening on VNC...");
+        } else if (next_protocol (console, guest) == "Slipstream") {
+            force_slip.add (key);
+            force_vnc.remove (key);
+            force_spice.remove (key);
+            slip_failed.remove (key);
+            set_status ("Reopening on Slipstream...");
         } else {
             force_vnc.remove (key);
+            force_slip.remove (key);
             // Overrules the VM's own setting and the preference, once.
             force_spice.add (key);
             set_status ("Reopening on SPICE...");
@@ -3644,11 +3726,25 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         reconnect_console (key);
     }
 
+    /* What the reopen entry offers: the protocols this guest has, in turn. */
+    private string next_protocol (ConsoleView console, Guest? guest) {
+        switch (console.protocol) {
+        case "slipstream":
+            return can_use_spice (guest) ? "SPICE" : "VNC";
+        case "spice":
+            return "VNC";
+        default:
+            return can_use_slip (guest) ? "Slipstream" : "SPICE";
+        }
+    }
+
     /* Forget the temporary choices made for one guest's tab. */
     private void clear_session_choices (string key) {
         force_vnc.remove (key);
         force_spice.remove (key);
         force_serial.remove (key);
+        force_slip.remove (key);
+        slip_failed.remove (key);
         view_only_keys.remove (key);
         reconnecting.remove (key);
         foreach (var name in session_switches.get_keys ()) {
@@ -3883,6 +3979,9 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             // Orange, and a word singled out like that owes an explanation.
             protocol_label.set_markup ("<span foreground='#e5a50a'>VNC</span>");
             protocol_note = "No guest resize, clipboard or audio";
+        } else if (console.protocol == "slipstream") {
+            protocol_label.set_text ("Slipstream");
+            protocol_note = "";
         } else {
             protocol_label.set_text ("SPICE");
             protocol_note = "";
@@ -3914,7 +4013,12 @@ public class MainWindow : Gtk.Window, ShortcutHost {
                                 ? "Reconnect this console over VNC. It stays on VNC until the tab is closed." : "";
             return;
         }
-        if (console.protocol == "spice") {
+        var next = next_protocol (console, guest);
+        if (next == "Slipstream") {
+            item.label = "Reopen Console with Slipstream";
+            item.sensitive = true;
+            item.tooltip_text = guest.console_note;
+        } else if (next == "VNC") {
             item.label = "Reopen Console with VNC";
             item.sensitive = true;
             item.tooltip_text = "Reconnect this console over VNC. It stays on VNC until the tab is closed.";
@@ -4058,7 +4162,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
     }
 
     private static string not_here (ConsoleView? console, string what) {
-        return "n/a - " + (console != null ? "this console is VNC, which %s".printf (what)
+        return "n/a - " + (console != null ? "this console is %s, which %s".printf (console.protocol == "slipstream" ? "Slipstream" : "VNC", what)
                                             : "needs an open SPICE console");
     }
 
@@ -4122,6 +4226,11 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         var label = "Audio";
         var audio = guest != null && guest.config != null ? guest.config.get_str ("audio0") : "";
         var has_device = audio_is_spice (audio);
+        if (console != null && console.protocol == "slipstream") {
+            // It comes with a sound device of its own, unless left out there.
+            has_device = guest != null && guest.config != null && guest.config.get_str ("args").contains ("slipaudio");
+            audio = has_device ? "Slipstream" : "";
+        }
         // The icon says whether sound can come out; the strike whether it
         // was switched off.
         audio_icon.set_icon_name (has_device ? "audio-volume-high-symbolic" : "audio-volume-muted-symbolic");
@@ -4140,7 +4249,9 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             set_indicator (audio_icon, Support.OFF, label, enabled, "%s (not routed over SPICE)".printf (audio), 0);
         } else {
             set_indicator (audio_icon, Support.OFF, label, enabled,
-                           "no device. Add audio0: device=ich9-intel-hda,driver=spice in Proxmox.", 0);
+                           console != null && console.protocol == "slipstream"
+                           ? "no device. Switch the VM off, and on again for Slipstream with: slip-proxmox on ID"
+                           : "no device. Add audio0: device=ich9-intel-hda,driver=spice in Proxmox.", 0);
         }
     }
 

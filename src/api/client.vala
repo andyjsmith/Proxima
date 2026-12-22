@@ -903,6 +903,49 @@ public class ProxmoxApi : Object {
     /* A websocket-capable VNC proxy session. websocket=1 serves it through
      * the 8006 listener rather than a raw port on the node, the only variant
      * that survives a typical firewall. */
+    /* Where a node can be reached from here: the address this client already
+     * uses if it is that one, or else what the cluster knows it by. */
+    public string node_address (string node) {
+        try {
+            var entries = get ("/cluster/status");
+            if (entries != null && entries.is_array) {
+                foreach (var entry in entries.items ()) {
+                    if (entry.get_str ("type") == "node" && entry.get_str ("name") == node) {
+                        var ip = entry.get_str ("ip");
+                        if (entry.get_bool ("local")) {
+                            return host;
+                        }
+                        return ip != "" ? ip : node;
+                    }
+                }
+            }
+        } catch (ApiError e) {
+            info ("%s: its address is not known (%s)", node, e.message);
+        }
+        return node;
+    }
+
+    /* The SHA-256 of the certificate a node shows, as plain hex, or "". Its
+     * Slipstream service shows the same one. */
+    public string node_fingerprint (string node) {
+        var found = "";
+        try {
+            var entries = get ("/nodes/%s/certificates/info".printf (node));
+            if (entries != null && entries.is_array) {
+                foreach (var entry in entries.items ()) {
+                    var name = entry.get_str ("filename");
+                    // One put there on purpose takes the place of the node's own.
+                    if (name == "pveproxy-ssl.pem" || (name == "pve-ssl.pem" && found == "")) {
+                        found = entry.get_str ("fingerprint").replace (":", "").down ();
+                    }
+                }
+            }
+        } catch (ApiError e) {
+            info ("%s: its certificate is not known (%s)", node, e.message);
+        }
+        return found;
+    }
+
     public JsonValue vnc_ticket (string node, int64 vmid, string kind = "qemu") throws ApiError {
         var data = post ("/nodes/%s/%s/%lld/vncproxy".printf (node, kind, vmid),
                          new FormData ().add_int ("websocket", 1));

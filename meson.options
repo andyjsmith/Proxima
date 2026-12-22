@@ -1,3 +1,6 @@
 # SPICE consoles. 'auto' builds them when spice-client-glib is installed; without
 # it every VM opens on VNC.
 option('spice', type: 'feature', value: 'auto', description: 'SPICE consoles through spice-client-glib')
+# Slipstream consoles, for nodes that have slip-proxmox. 'auto' builds them when
+# libslipstream and its header are installed.
+option('slipstream', type: 'feature', value: 'auto', description: 'Consoles through libslipstream')
