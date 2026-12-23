@@ -63,6 +63,19 @@ public class GuestView : Gtk.Widget {
             }
         }
     }
+    private bool _lock_when_hidden = false;
+    /* A guest that takes both: positions, until it hides its pointer and is
+     * clicked, which is what a game does. Movements from then on, until the
+     * pointer shows again or is let go here. */
+    public bool lock_when_hidden {
+        get { return _lock_when_hidden; }
+        set {
+            if (_lock_when_hidden && !value) {
+                relative = false;
+            }
+            _lock_when_hidden = value;
+        }
+    }
     private bool _stale_picture = false;
     /* Draw what is there in grey: the session behind it has ended. */
     public bool stale_picture {
@@ -326,6 +339,9 @@ public class GuestView : Gtk.Widget {
     /* Red, green, blue, alpha; null for no pointer at all. */
     public void set_guest_cursor (Bytes? rgba, int width, int height, int hot_x, int hot_y) {
         cursor_hidden = false;
+        if (lock_when_hidden) {
+            relative = false;
+        }
         if (rgba == null || width <= 0 || height <= 0) {
             cursor_image = null;
             guest_cursor = null;
@@ -408,7 +424,13 @@ public class GuestView : Gtk.Widget {
         if (view_only) {
             return true;
         }
-        if (pressed && relative && !pointer_grabbed && capture_pointer ()) {
+        if (pressed && lock_when_hidden && cursor_hidden && !relative) {
+            // The click counts as well: the guest had the pointer already.
+            relative = true;
+            if (!capture_pointer ()) {
+                relative = false;
+            }
+        } else if (pressed && relative && !pointer_grabbed && capture_pointer ()) {
             return true;  // this click only took the pointer
         }
         Button which;
@@ -483,6 +505,9 @@ public class GuestView : Gtk.Widget {
             remove_tick_callback (pointer_tick);
 #endif
             pointer_grabbed = false;
+            if (lock_when_hidden) {
+                relative = false;
+            }
             update_cursor ();
             grab_changed ();
         }

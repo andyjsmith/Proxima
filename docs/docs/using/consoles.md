@@ -55,7 +55,8 @@ It takes three things:
    interface's port.
 2. The VM switched on for it, once, as root on the node: `slip-proxmox on ID`.
    This takes effect the next time the VM is started.
-3. A Proxima built with `libslipstream`. See [Development](../development.md).
+3. Proxima 2.0 or later, from its own packages. One built by hand needs
+   `libslipstream`; see [Development](../development.md).
 
 Nothing is installed in the guest, except that the clipboard needs
 `spice-vdagent` and a display with `clipboard=vnc`. Text copied in a Wayland
@@ -63,9 +64,13 @@ program may stay inside the guest, because that agent watches the X11
 clipboard.
 
 There is no second login. The node asks Proxmox whether the account
-you are connected with may use this VM's console, and it is recognised by the certificate
+you are connected with may use this VM's console, and it is recognized by the certificate
 Proxmox reports for it. If it does not answer, the console opens with SPICE or
 VNC instead, and the reason is shown with the protocol.
+
+A game that hides the pointer to turn the view gets the mouse to itself with the
+first click. It comes back when the game shows its pointer again, or with
+Ctrl+Alt. The node needs `slip-proxmox` from December 2026 or later for this.
 
 One client at a time holds a VM, and the last one to connect gets it. The other is
 offered to take it back.

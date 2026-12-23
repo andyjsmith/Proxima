@@ -55,11 +55,25 @@ jobs:
           # draws Adwaita's symbolic icons -- without it the bundle has no way
           # to read an SVG and the toolbar comes up blank. glib-networking is
           # TLS. patchelf gives the bundle's files their relative RUNPATHs.
-          sudo apt-get install -y --no-install-recommends             build-essential             valac             meson             ninja-build             pkg-config             patchelf             libglib2.0-dev             libgtk-4-dev             libgtk-4-bin             libspice-client-glib-2.0-dev             libgstreamer1.0-dev             gstreamer1.0-plugins-base             gstreamer1.0-plugins-good             gstreamer1.0-plugins-bad             gstreamer1.0-pulseaudio             gstreamer1.0-alsa             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg2-common             openssl             xvfb
+          sudo apt-get install -y --no-install-recommends             build-essential             nasm             libasound2-dev             valac             meson             ninja-build             pkg-config             patchelf             libglib2.0-dev             libgtk-4-dev             libgtk-4-bin             libspice-client-glib-2.0-dev             libgstreamer1.0-dev             gstreamer1.0-plugins-base             gstreamer1.0-plugins-good             gstreamer1.0-plugins-bad             gstreamer1.0-pulseaudio             gstreamer1.0-alsa             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg2-common             openssl             xvfb
+
+      - name: Keep libslipstream between builds
+        uses: actions/cache@v5
+        with:
+          path: build/libslipstream
+          key: libslipstream-${{ runner.os }}-${{ hashFiles('packaging/libslipstream.sh') }}
+
+      - name: Build libslipstream
+        # For the Slipstream consoles. Into the system's own folders, where
+        # the compiler and the bundle script look anyway.
+        run: |
+          bash packaging/libslipstream.sh build/libslipstream
+          sudo cp -r build/libslipstream/. /usr/local/
+          sudo ldconfig
 
       - name: Test
         run: |
-          meson setup build/test -Dspice=enabled
+          meson setup build/test -Dspice=enabled -Dslipstream=enabled
           meson test -C build/test --print-errorlogs
 
       - name: Build the bundle
@@ -95,6 +109,7 @@ jobs:
             fi
           done
           printf '%s\n' "$packages" > "$out/PACKAGES.txt"
+          cp -r build/libslipstream/share/licenses/slipstream "$out/"
           cp packaging/NOTICE.md build/dist/proxima/NOTICE.md
           echo "collected $(ls "$out" | wc -l) license file(s)"
 
@@ -109,6 +124,8 @@ jobs:
           # open a single console -- this one actually builds a session.
           grep -q "SPICE session usable: True" diagnose.txt \
             || { echo "::error::SPICE types cannot be created in this bundle"; exit 1; }
+          grep -q "Slipstream available: True" diagnose.txt \
+            || { echo "::error::the build has no Slipstream consoles"; exit 1; }
           # The version is compiled in from VERSION; a build that lost it
           # would call itself 0.0.0+unknown in the About box and every bug
           # report that follows.
@@ -163,11 +180,28 @@ jobs:
             mingw-w64-ucrt-x86_64-glib-networking
             mingw-w64-ucrt-x86_64-adwaita-icon-theme
             mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-nasm
+            git
+
+      - name: Keep libslipstream between builds
+        uses: actions/cache@v5
+        with:
+          path: build/libslipstream
+          key: libslipstream-${{ runner.os }}-${{ hashFiles('packaging/libslipstream.sh') }}
+
+      - name: Build libslipstream
+        # For the Slipstream consoles. Into the system's own folders, where
+        # the compiler and the bundle script look anyway.
+        shell: msys2 {0}
+        run: |
+          bash packaging/libslipstream.sh build/libslipstream
+          cp -r build/libslipstream/. "$MSYSTEM_PREFIX/"
 
       - name: Test
         shell: msys2 {0}
         run: |
-          meson setup build/test -Dspice=enabled
+          meson setup build/test -Dspice=enabled -Dslipstream=enabled
           meson test -C build/test --print-errorlogs
 
       - name: Build the bundle
@@ -200,6 +234,9 @@ jobs:
           # open a single console -- this one actually builds a session.
           if ($out -cnotmatch "SPICE session usable: True") {
             Write-Output "::error::SPICE types cannot be created in this bundle"; exit 1
+          }
+          if ($out -cnotmatch "Slipstream available: True") {
+            Write-Output "::error::the build has no Slipstream consoles"; exit 1
           }
           if ($out -cmatch "0\.0\.0\+unknown") {
             Write-Output "::error::the bundle cannot read its own version"; exit 1
@@ -246,11 +283,27 @@ jobs:
         # with it, codecs included. bash because the bundle script needs a
         # newer one than the 3.2 macOS ships.
         run: |
-          brew install --quiet             bash             meson             vala             pkgconf             gtk4             spice-gtk             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg
+          brew install --quiet             bash             nasm             meson             vala             pkgconf             gtk4             spice-gtk             glib-networking             adwaita-icon-theme             hicolor-icon-theme             librsvg
+
+      - name: Keep libslipstream between builds
+        uses: actions/cache@v5
+        with:
+          path: build/libslipstream
+          key: libslipstream-${{ runner.os }}-${{ hashFiles('packaging/libslipstream.sh') }}
+
+      - name: Build libslipstream
+        # For the Slipstream consoles. Into the system's own folders, where
+        # the compiler and the bundle script look anyway.
+        run: |
+          bash packaging/libslipstream.sh build/libslipstream
+          cp -R build/libslipstream/. "$(brew --prefix)/"
+          # Not where Apple's compiler looks by itself.
+          echo "CPATH=$(brew --prefix)/include" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
 
       - name: Test
         run: |
-          meson setup build/test -Dspice=enabled
+          meson setup build/test -Dspice=enabled -Dslipstream=enabled
           meson test -C build/test --print-errorlogs
 
       - name: Build the app bundle
@@ -268,6 +321,8 @@ jobs:
             || { echo "::error::the build has no working SPICE widget"; exit 1; }
           grep -q "SPICE session usable: True" diagnose.txt \
             || { echo "::error::SPICE types cannot be created in this bundle"; exit 1; }
+          grep -q "Slipstream available: True" diagnose.txt \
+            || { echo "::error::the build has no Slipstream consoles"; exit 1; }
           ! grep -q "0\.0\.0+unknown" diagnose.txt \
             || { echo "::error::the bundle cannot read its own version"; exit 1; }
           ! grep -q "\[MISSING\]" diagnose.txt \

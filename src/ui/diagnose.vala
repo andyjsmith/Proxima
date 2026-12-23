@@ -52,6 +52,11 @@ private string[] spice_report () {
     lines += "SPICE widget available: False";
     lines += "SPICE session usable: False -- built without spice-glib";
 #endif
+#if HAVE_SLIPSTREAM
+    lines += "Slipstream available: True -- libslipstream %s".printf (Slip.version ());
+#else
+    lines += "Slipstream available: False -- built without libslipstream";
+#endif
     lines += "VNC fallback available: True";
     return lines;
 }

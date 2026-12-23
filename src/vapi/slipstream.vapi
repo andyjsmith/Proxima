@@ -124,6 +124,10 @@ namespace Slip {
         public void again ();
         [CCode (cname = "slip_mouse_move")]
         public void mouse_move (uint32 screen, double x, double y);
+        [CCode (cname = "slip_mouse_motion")]
+        public void mouse_motion (int32 dx, int32 dy);
+        [CCode (cname = "slip_takes_motion")]
+        public bool takes_motion ();
         [CCode (cname = "slip_mouse_button")]
         public void mouse_button (Button button, bool pressed);
         [CCode (cname = "slip_wheel")]

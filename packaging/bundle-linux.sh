@@ -29,7 +29,7 @@ echo "libdir: $syslib"
 # -- build -------------------------------------------------------------------
 
 if [ ! -f "$build/build.ninja" ]; then
-    meson setup "$build" "$root" --buildtype=release -Dspice=enabled
+    meson setup "$build" "$root" --buildtype=release -Dspice=enabled -Dslipstream=enabled
 fi
 meson compile -C "$build"
 

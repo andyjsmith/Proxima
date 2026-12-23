@@ -46,7 +46,7 @@ echo "app:  $app"
 # -- build -------------------------------------------------------------------
 
 if [ ! -f "$build/build.ninja" ]; then
-    meson setup "$build" "$root" --buildtype=release -Dspice=enabled
+    meson setup "$build" "$root" --buildtype=release -Dspice=enabled -Dslipstream=enabled
 fi
 meson compile -C "$build"
 
@@ -231,6 +231,8 @@ done
 
 cp "$here/proxima.icns" "$res/proxima.icns"
 cp "$here/NOTICE.md" "$res/NOTICE.md"
+mkdir -p "$res/licenses"
+cp -R "$brew/share/licenses/slipstream" "$res/licenses/"
 echo "Proxima $version" > "$res/proxima-bundle"
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

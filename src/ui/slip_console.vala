@@ -71,6 +71,11 @@ public class SlipConsole : ConsoleView {
                 client.mouse_move (0, x, y);
             }
         });
+        view.pointer_pushed.connect ((dx, dy) => {
+            if (client != null) {
+                client.mouse_motion (dx, dy);
+            }
+        });
         view.button.connect (on_button);
         view.wheel.connect ((down) => {
             if (client != null) {
@@ -212,7 +217,7 @@ public class SlipConsole : ConsoleView {
             Idle.add (() => { view.hide_guest_cursor (); return false; });
             return;
         }
-        // GTK wants red first, and colours that alpha has not dimmed yet.
+        // GTK wants red first, and colors that alpha has not dimmed yet.
         var count = (int) (cursor->width * cursor->height);
         var pixels = new uint8[count * 4];
         for (int i = 0; i < count; i++) {
@@ -271,6 +276,7 @@ public class SlipConsole : ConsoleView {
             is_connected = true;
             was_connected = true;
             view.stale_picture = pending;
+            view.lock_when_hidden = client != null && client.takes_motion ();
             if (!pending) {
                 panel.hide_message ();
             }
@@ -334,7 +340,7 @@ public class SlipConsole : ConsoleView {
             lines.append (i == 28 ? "\n" : " ");
         }
         panel.show_message (changed_identity ? "This is not the node it was" : "Unknown node",
-                            "Proxmox did not say how to recognise this node's Slipstream service. Its identity is\n\n"
+                            "Proxmox did not say how to recognize this node's Slipstream service. Its identity is\n\n"
                             + lines.str.strip (), "dialog-warning-symbolic", false,
                             { new PanelAction ("Trust It", () => {
                                 if (client != null) {

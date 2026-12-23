@@ -14,6 +14,8 @@ The main components, and the terms they are under:
 | GStreamer core and plugins | LGPL-2.1-or-later |
 | cairo | LGPL-2.1-or-later or MPL-1.1 |
 | openh264 | BSD-2-Clause |
+| libslipstream | MIT |
+| FFmpeg's H.264 decoder, inside libslipstream on Linux and macOS | LGPL-2.1-or-later |
 | libvpx | BSD-3-Clause |
 | libjpeg-turbo | BSD-like |
 | HarfBuzz, graphene, libepoxy | MIT |
@@ -28,6 +30,11 @@ for as long as this version is distributed.
 The LGPL libraries are linked dynamically and shipped as ordinary shared
 libraries in this bundle, so they can be replaced with your own build: drop a
 compatible `.so`/`.dll` in over ours and the program will use it.
+
+libslipstream is built from https://github.com/andyjsmith/slipstream at the
+commit named in `packaging/libslipstream.sh` in Proxima's source, which also
+builds the unmodified FFmpeg that goes into it. Running that script with another
+FFmpeg makes a library to use in place of ours.
 
 Proxima's own source code is at the repository this was built from; the
 license for that is in the repository root.

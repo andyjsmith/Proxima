@@ -44,12 +44,11 @@ meson compile -C build/debug
 ```
 
 Slipstream consoles are built when `slipstream.h` and `libslipstream` are found,
-and left out otherwise; `-Dslipstream=enabled` insists. They come from
-[Slipstream's releases](https://github.com/andyjsmith/slipstream/releases) or its
-`crates/capi`. For a copy that is not installed, set `CPATH` and `LIBRARY_PATH`
-while building and `LD_LIBRARY_PATH` while running. The library is
-GPL-2.0-or-later, which a build that includes it has to follow as a whole. No
-released package does so far.
+and left out otherwise; `-Dslipstream=enabled` insists. The packages are built
+with it. `packaging/libslipstream.sh PREFIX` builds the version they use, which
+needs Rust and nasm, and says what to set so that the build finds it. The library
+is under the MIT license, with FFmpeg's H.264 decoder (LGPL-2.1-or-later) inside
+on Linux and macOS.
 
 Point `PROXIMA_CONFIG_DIR` at a scratch directory to keep a test run away from
 your real connections, and `PROXIMA_LOG_DIR` to keep its logs apart too.
