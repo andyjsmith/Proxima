@@ -451,8 +451,11 @@ x11_delta (int *dx, int *dy)
 
     gdk_x11_display_error_trap_push (x_display);
     if (XQueryPointer (xdisplay, x_window, &root, &child, &root_x, &root_y, &x, &y, &mask)
-        && (x != x_centre_x || y != x_centre_y))
-        x11_warp ();
+        && (x != x_centre_x || y != x_centre_y)) {
+        // By a distance, not to a place: what it moved meanwhile counts next time.
+        XWarpPointer (xdisplay, None, None, 0, 0, 0, 0, x_centre_x - x, x_centre_y - y);
+        XFlush (xdisplay);
+    }
     gdk_x11_display_error_trap_pop_ignored (x_display);
     *dx = x - x_centre_x;
     *dy = y - x_centre_y;
