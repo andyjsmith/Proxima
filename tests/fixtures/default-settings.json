@@ -31,6 +31,7 @@
   "session_expanded": [],
   "sidebar_visible": true,
   "sidebar_width": 280,
+  "slip_port": 47800,
   "spice_session_check": true,
   "sw_decoders": false,
   "tab_title_format": "name",

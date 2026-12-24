@@ -22,6 +22,8 @@ public class SlipConsoleOptions {
     public bool share_clipboard = true;
     public bool play_audio = true;
     public bool view_only = false;
+    /* A position in BandwidthLimit.MBPS. */
+    public int bandwidth = 0;
 }
 
 public class SlipConsole : ConsoleView {
@@ -119,6 +121,7 @@ public class SlipConsole : ConsoleView {
         case "view_only":
         case "clipboard":
         case "audio":
+        case "bandwidth_limit":
             return true;
         default:
             return false;
@@ -132,6 +135,8 @@ public class SlipConsole : ConsoleView {
         // As fast as the node allows; the screen here is the limit.
         wanted.fps = 0;
         wanted.sound = options.play_audio;
+        var limit = BandwidthLimit.MBPS[options.bandwidth];
+        wanted.bitrate_mbps = limit < 0 ? Slip.NO_LIMIT : (uint32) limit;
         return wanted;
     }
 
@@ -516,14 +521,30 @@ public class SlipConsole : ConsoleView {
             return true;
         case "audio":
             options.play_audio = enabled;
-            if (client != null) {
-                var wanted = settings ();
-                client.change_settings (&wanted);
-            }
+            settings_changed ();
             return true;
         default:
             return false;
         }
+    }
+
+    private void settings_changed () {
+        if (client != null) {
+            var wanted = settings ();
+            client.change_settings (&wanted);
+        }
+    }
+
+    public override int bandwidth_index () {
+        return options.bandwidth;
+    }
+
+    public override bool set_bandwidth_index (int index) {
+        if (index != options.bandwidth) {
+            options.bandwidth = index;
+            settings_changed ();
+        }
+        return true;
     }
 
     public override bool telemetry (out Telemetry sample) {

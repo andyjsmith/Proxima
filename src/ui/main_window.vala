@@ -168,6 +168,8 @@ public class MainWindow : Gtk.Window, ShortcutHost {
     private Ui.RadioMenuItem[] codec_items = {};
     private Ui.MenuItem compression_item;
     private Ui.RadioMenuItem[] compression_items = {};
+    private Ui.MenuItem bandwidth_item;
+    private Ui.RadioMenuItem[] bandwidth_items = {};
     private Ui.MenuItem effects_item;
     private HashTable<string, Ui.CheckMenuItem> effects_items =
         new HashTable<string, Ui.CheckMenuItem> (str_hash, str_equal);
@@ -575,6 +577,17 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             }
         });
 
+        bandwidth_item = radio_submenu (menu, "Slipstream Bandwidth", BandwidthLimit.LABELS, out bandwidth_items,
+                                        (index) => {
+            var console = current_console ();
+            if (console != null) {
+                console.set_bandwidth_index (index);
+                save_guest_pref ("bandwidth_mbps", JsonValue.from_int (BandwidthLimit.MBPS[index]));
+            }
+        });
+        bandwidth_item.tooltip_text = "Automatic measures the network and stays below what it can carry. Less "
+                                      + "bandwidth means a softer picture while it moves";
+
         // Independent, so not radio buttons; read when a display channel is
         // made, so changing one rebuilds the console -- hence a submenu.
         effects_item = new Ui.MenuItem.with_label ("Bandwidth");
@@ -604,7 +617,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         close_console_item = menu_item (menu, "Close Console", close_current_console, "<Control>w");
         foreach (var widget in new Gtk.Widget[] { fullscreen_item, effects_item, all_monitors_item, view_only_item,
                                                    auto_resize_item, scaling_item, console_scale_item, codec_item,
-                                                   compression_item, split_item, refresh_frame_item,
+                                                   compression_item, bandwidth_item, split_item, refresh_frame_item,
                                                    close_console_item }) {
             widget.sensitive = false;
         }
@@ -2979,6 +2992,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         choices.forced_serial = force_serial.contains (key);
         choices.forced_slip = force_slip.contains (key);
         choices.slip_failure = slip_failed.lookup (key) ?? "";
+        choices.slip_port = config.get_int ("slip_port");
         choices.protocol_setting = guest.settings.lookup ("protocol") ?? "default";
         choices.prefer_vnc = config.get_bool ("prefer_vnc");
         choices.check_occupancy = !takeover && (config.get ("spice_session_check") == null
@@ -3009,6 +3023,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         public bool forced_serial;
         public bool forced_slip;
         public string slip_failure = "";
+        public int64 slip_port;
         public string protocol_setting = "default";
         public bool prefer_vnc;
         public bool check_occupancy;
@@ -3131,7 +3146,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
                                         && !choices.prefer_vnc && choices.slip_failure == "")) {
                 var plan = new ConsolePlan ();
                 plan.protocol = "slipstream";
-                plan.address = "%s/%lld".printf (api.node_address (guest.node), guest.vmid);
+                plan.address = slip_address (api.node_address (guest.node), choices.slip_port, guest.vmid);
                 plan.fingerprint = api.node_fingerprint (guest.node);
                 guest.console_note = "";
                 return plan;
@@ -3357,6 +3372,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             options.play_audio = (config.get ("enable_audio") == null || config.get_bool ("enable_audio"))
                                  && guest_switch (guest, "audio");
             options.view_only = view_only;
+            options.bandwidth = BandwidthLimit.index_of (pref_int (key, "bandwidth_mbps", 0));
             var slip = new SlipConsole (key, guest.name, options);
             slip.never_opened.connect ((reason) => slip_never_opened (key, slip, reason));
             console = slip;
@@ -3950,6 +3966,13 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             var index = console.compression_index ();
             if (index >= 0 && index < compression_items.length) {
                 compression_items[index].active = true;
+            }
+        }
+        bandwidth_item.sensitive = live && console.supports ("bandwidth_limit");
+        if (live && console.supports ("bandwidth_limit")) {
+            var index = console.bandwidth_index ();
+            if (index >= 0 && index < bandwidth_items.length) {
+                bandwidth_items[index].active = true;
             }
         }
         refresh_frame_item.sensitive = live && console.supports ("refresh");

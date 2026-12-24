@@ -655,6 +655,13 @@ private string vga_type (string vga_value) {
     return vga_value.split (",")[0].strip ().down ();
 }
 
+/* Where the Slipstream service of a node shows a VM. An IPv6 address needs
+ * brackets, or its end would be taken for a port. */
+public string slip_address (string node, int64 port, int64 vmid) {
+    var host = node.contains (":") && !node.has_prefix ("[") ? "[%s]".printf (node) : node;
+    return "%s:%lld/%lld".printf (host, port >= 1 && port <= 65535 ? port : 47800, vmid);
+}
+
 /* Whether a VM's own arguments give QEMU the display that Slipstream reads,
  * which is what "slip-proxmox on" puts there. */
 public bool args_have_slipstream (string? args) {

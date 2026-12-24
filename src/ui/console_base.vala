@@ -4,6 +4,24 @@
 
 namespace Proxima {
 
+/* What the View menu offers for the bandwidth of a Slipstream console. */
+namespace BandwidthLimit {
+    /* Megabits per second. 0 follows the network, -1 takes all the node allows. */
+    public const int[] MBPS = { 0, -1, 100, 50, 20, 10, 5 };
+    public const string[] LABELS = {
+        "Automatic", "No limit", "100 Mbps", "50 Mbps", "20 Mbps", "10 Mbps", "5 Mbps"
+    };
+
+    public int index_of (int64 mbps) {
+        for (int i = 0; i < MBPS.length; i++) {
+            if (MBPS[i] == mbps) {
+                return i;
+            }
+        }
+        return 0;
+    }
+}
+
 // -- the offline look --------------------------------------------------------
 
 /* Grey out and dim whatever has already been drawn. HSL_SATURATION takes the
@@ -297,6 +315,15 @@ public abstract class ConsoleView : Gtk.Box {
     }
 
     public virtual bool set_compression_index (int index) {
+        return false;
+    }
+
+    /* A position in BandwidthLimit.MBPS. */
+    public virtual int bandwidth_index () {
+        return -1;
+    }
+
+    public virtual bool set_bandwidth_index (int index) {
         return false;
     }
 

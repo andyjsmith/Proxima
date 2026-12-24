@@ -44,6 +44,7 @@ settings. Windows own text renderer ignores them and hints its own way.
 | Always use VNC                      | Ignore SPICE even where it is available.                               |
 | Ask when a USB device is plugged in | Automatically offer newly pluigged in devices to the guest.            |
 | Check for other SPICE clients       | Ask before disconnecting somebody. Needs `VM.Monitor`.                 |
+| Slipstream port                     | The UDP port of the Slipstream service on the nodes. Default 47800.    |
 
 Display scaling means different things on SPICE and VNC. See
 [Consoles](../using/consoles.md).

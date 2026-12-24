@@ -43,7 +43,19 @@ It is a preference, not an instruction. A QEMU built without a given encoder ign
 - Disable Font Smoothing
 - Disable Animation
 
-Depending on the guest, these may or may not actually do anything.
+Depending on the guest, these may or may not actually do anything. SPICE only.
+
+## Slipstream bandwidth
+
+**View > Slipstream Bandwidth** sets how much a Slipstream console may use. It is remembered per guest.
+
+|               |                                                                                               |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| Automatic     | The node measures the network and stays below what it can carry. The default.                  |
+| No limit      | As much as the node allows. For a fast LAN.                                                    |
+| 5 to 100 Mbps | A fixed limit. Moving parts of the picture get softer, and sharpen when they stop.             |
+
+Automatic needs a recent `slip-proxmox` on the node.
 
 ## Software decoding only
 

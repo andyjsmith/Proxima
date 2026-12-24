@@ -242,6 +242,8 @@ public class SettingsDialog : Ui.Dialog {
         check (grid, 7, "Check for other SPICE clients", "spice_session_check",
                "QEMU serves one SPICE client at a time. Ask before opening, so connecting does not disconnect "
                + "somebody else without warning. Needs the VM.Monitor privilege.");
+        spin (grid, 8, "Slipstream port", "slip_port", 1, 65535,
+              "The UDP port of the Slipstream service on the nodes. 47800, unless it was started with --port.");
         return grid;
     }
 

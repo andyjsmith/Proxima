@@ -147,7 +147,7 @@ public class SpiceConsole : ConsoleView {
     public override bool agent_connected { get { return is_agent_connected; } }
 
     public override bool supports (string feature) {
-        return feature != "refresh";
+        return feature != "refresh" && feature != "bandwidth_limit";
     }
 
 

@@ -36,6 +36,7 @@ public const int CONFIG_VERSION = 1;
  *                     screen 200 stops spice-gtk asking the guest for twice
  *                     the pixels the window shows.
  *   prefer_vnc        force VNC even where SPICE is available.
+ *   slip_port         the UDP port of the nodes' Slipstream service.
  *   fullscreen_all_monitors
  *                     a guest display on every monitor in full screen. Off:
  *                     it changes the guest's own desktop layout.
@@ -77,6 +78,7 @@ private const string DEFAULTS_JSON = """{
   "scale_to_fit": false,
   "console_scale": 100,
   "prefer_vnc": false,
+  "slip_port": 47800,
   "fullscreen_all_monitors": false,
   "spice_session_check": true,
   "usb_autoprompt": true,

@@ -23,6 +23,15 @@ void test_vga_is_spice () {
     assert (vga_is_spice ("some-future-gpu") == Tristate.UNKNOWN);
 }
 
+void test_slip_address () {
+    assert_cmpstr (slip_address ("node1", 47800, 101), CompareOperator.EQ, "node1:47800/101");
+    assert_cmpstr (slip_address ("10.0.0.2", 5000, 101), CompareOperator.EQ, "10.0.0.2:5000/101");
+    assert_cmpstr (slip_address ("fd00::2", 5000, 101), CompareOperator.EQ, "[fd00::2]:5000/101");
+    assert_cmpstr (slip_address ("[fd00::2]", 5000, 101), CompareOperator.EQ, "[fd00::2]:5000/101");
+    // A settings file somebody edited.
+    assert_cmpstr (slip_address ("node1", 0, 101), CompareOperator.EQ, "node1:47800/101");
+}
+
 void test_args_have_slipstream () {
     // What "slip-proxmox on" writes, alone and beside somebody's own.
     assert (args_have_slipstream ("-display dbus,p2p=yes,audiodev=slipaudio -audiodev dbus,id=slipaudio"));
@@ -204,6 +213,7 @@ int main (string[] args) {
     Test.add_func ("/models/parse-real-info-spice", test_parse_real_info_spice);
     Test.add_func ("/models/unrecognised-replies-mean-cannot-tell", test_unrecognised_replies_mean_cannot_tell);
     Test.add_func ("/models/guest-from-api", test_guest_from_api);
+    Test.add_func ("/models/slip-address", test_slip_address);
     Test.add_func ("/models/args-have-slipstream", test_args_have_slipstream);
     Test.add_func ("/models/node-status", test_node_status);
     Test.add_func ("/models/human-age", test_human_age);

@@ -5,6 +5,8 @@
 namespace Slip {
     [CCode (cname = "SLIP_ABI")]
     public const int ABI;
+    [CCode (cname = "SLIP_NO_LIMIT")]
+    public const uint32 NO_LIMIT;
 
     [SimpleType]
     [CCode (cname = "slip_settings", has_type_id = false, has_copy_function = false, has_destroy_function = false)]

@@ -64,6 +64,7 @@ If you must edit the file manually, ensure Proxima is closed. The running progra
 | `scale_to_fit`            | `false` |                                                      |
 | `console_scale`           | `100`   | 100, 125, 150, 175 or 200.                           |
 | `prefer_vnc`              | `false` | Force VNC everywhere.                                |
+| `slip_port`               | `47800` | UDP port of the Slipstream service on the nodes.     |
 | `fullscreen_all_monitors` | `false` | Give the guest a display per monitor in full screen. |
 | `spice_session_check`     | `true`  | Ask QEMU whether anyone else is watching.            |
 | `usb_autoprompt`          | `true`  | Offer a device when it is plugged in.                |
@@ -104,6 +105,7 @@ Per guest console settings, keyed by `<node>/<kind>/<vmid>`, for example
 | ---------------------------------------------- | -------------------------------------------------------------------------- |
 | `scale_to_fit`, `auto_resize`, `console_scale` | Overrides of the global console settings.                                  |
 | `codec_index`, `compression_index`             | Video codec and image compression, as positions in the View menu.          |
+| `bandwidth_mbps`                               | Slipstream bandwidth. `0` is automatic, `-1` is no limit.                  |
 | `disable_effects`                              | Guest desktop effects asked away: `wallpaper`, `font-smooth`, `animation`. |
 | `shared_folder`, `shared_folder_ro`            | The folder shared with this guest from this machine.                       |
 | `audio`, `microphone`, `smartcard`             | The local half of the per guest switches, as `enabled` or `disabled`.      |

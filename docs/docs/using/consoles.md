@@ -51,7 +51,8 @@ the microphone and smartcards still need SPICE.
 It takes three things:
 
 1. The `slip-proxmox` package on the node, and UDP port 47800 reachable from
-   this computer. The connection goes to the node itself, not through the web
+   this computer. If the node uses another port, set it in
+   **Preferences > Console > Slipstream port**; it applies to all nodes. The connection goes to the node itself, not through the web
    interface's port.
 2. The VM switched on for it, once, as root on the node: `slip-proxmox on ID`.
    This takes effect the next time the VM is started.
@@ -71,6 +72,9 @@ VNC instead, and the reason is shown with the protocol.
 A game that hides the pointer to turn the view gets the mouse to itself with the
 first click. It comes back when the game shows its pointer again, or with
 Ctrl+Alt. The node needs `slip-proxmox` from December 2026 or later for this.
+
+**View > Slipstream Bandwidth** limits what a console uses. See
+[Console performance](../configuration/performance.md#slipstream-bandwidth).
 
 One client at a time holds a VM, and the last one to connect gets it. The other is
 offered to take it back.
