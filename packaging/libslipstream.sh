@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-commit=65dc5393f5581e395a008b0929d1757fa96c8d0d
+commit=4a49605a91428669ad8f0235c7dd4f11212b66d8
 source=https://github.com/andyjsmith/slipstream
 
 mkdir -p "${1:?where to put it}/include" "$1/lib" "$1/share/licenses/slipstream"

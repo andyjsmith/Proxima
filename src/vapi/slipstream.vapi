@@ -8,6 +8,11 @@ namespace Slip {
     [CCode (cname = "SLIP_NO_LIMIT")]
     public const uint32 NO_LIMIT;
 
+    [CCode (cname = "int", cprefix = "SLIP_MODE_", has_type_id = false)]
+    public enum Mode {
+        SPEED, LOW_CPU, LOW_BANDWIDTH
+    }
+
     [SimpleType]
     [CCode (cname = "slip_settings", has_type_id = false, has_copy_function = false, has_destroy_function = false)]
     public struct Settings {
@@ -16,6 +21,7 @@ namespace Slip {
         public uint32 bitrate_mbps;
         public bool exact;
         public bool sound;
+        public Mode mode;
     }
 
     [CCode (cname = "slip_screen", has_type_id = false, has_copy_function = false, has_destroy_function = false)]
