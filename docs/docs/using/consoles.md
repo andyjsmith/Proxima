@@ -25,6 +25,7 @@ Anything else gets VNC through Proxmox's `vncproxy` websocket. The adapter
 therefore decides which features a guest can have, such as auto-resize. See [Display adapters](display-adapters.md) for further information.
 
 **VM > Reopen Console with** lets you switch between protocols, such as SPICE and VNC. To
+pick one directly, right-click the protocol in the [status bar](status-bar.md#protocol). To
 make the choice stick for everyone, set **Protocol** in the guest's
 [per guest settings](../configuration/per-guest-settings.md). To force VNC on
 this machine, tick **Always use VNC** in **Preferences > Console**.
@@ -45,8 +46,8 @@ clients**.
 [Slipstream](https://github.com/andyjsmith/slipstream) sends a VM's screen as
 H.264 video straight from the node, with exact pixels once a part of the
 picture stops moving. It suits video and animation, and connections slower than
-a LAN. Sound, clipboard and auto-resize work; USB, folders, file drag and drop,
-the microphone and smartcards still need SPICE.
+a LAN. Sound, clipboard, the microphone, and auto-resize work; USB, folders, file
+drag and drop, and smartcards still need SPICE.
 
 It takes three things:
 

@@ -21,6 +21,7 @@ public class SlipConsoleOptions {
     public bool auto_resize = true;
     public bool share_clipboard = true;
     public bool play_audio = true;
+    public bool share_microphone = false;
     public bool view_only = false;
     /* A position in BandwidthLimit.MBPS. */
     public int bandwidth = 0;
@@ -37,6 +38,7 @@ public class SlipConsole : ConsoleView {
     private bool is_connected;
     private bool was_connected;
     private bool over;
+    private bool takes_microphone;
     private string tried_ticket = "";
 
     // Written by the library's thread, under the lock.
@@ -121,6 +123,7 @@ public class SlipConsole : ConsoleView {
         case "view_only":
         case "clipboard":
         case "audio":
+        case "microphone":
         case "bandwidth_limit":
             return true;
         default:
@@ -159,7 +162,9 @@ public class SlipConsole : ConsoleView {
         if (client == null) {
             var why = reason;
             Idle.add (() => { ended (why); return false; });
+            return;
         }
+        client.microphone (options.share_microphone);
     }
 
     // On the library's threads. It is closed before this object goes.
@@ -290,6 +295,15 @@ public class SlipConsole : ConsoleView {
             offer_clipboard.begin ();
             agent_changed (true);
             capabilities_changed ();
+            break;
+        case Slip.Kind.ACCEPTS:
+            takes_microphone = flag;
+            capabilities_changed ();
+            break;
+        case Slip.Kind.RECORDING:
+            if (is_connected && options.share_microphone) {
+                report (flag ? "the guest is recording from your microphone" : "connected");
+            }
             break;
         case Slip.Kind.LOST:
             is_connected = false;
@@ -513,6 +527,11 @@ public class SlipConsole : ConsoleView {
         apply_scale ();
     }
 
+    /* The virtual machine has a sound card of Slipstream's. */
+    public override bool microphone_available () {
+        return takes_microphone;
+    }
+
     public override bool set_switch (string name, bool enabled) {
         switch (name) {
         case "clipboard":
@@ -522,6 +541,12 @@ public class SlipConsole : ConsoleView {
         case "audio":
             options.play_audio = enabled;
             settings_changed ();
+            return true;
+        case "microphone":
+            options.share_microphone = enabled;
+            if (client != null) {
+                client.microphone (enabled);
+            }
             return true;
         default:
             return false;

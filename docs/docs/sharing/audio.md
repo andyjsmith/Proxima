@@ -43,6 +43,9 @@ Microphone passthrough is off by default.
 Turn it on from the Microphone indicator, or from **Settings > Proxmox
 Manager > Microphone** under **This computer only**.
 
+It works on SPICE and [Slipstream](../using/consoles.md#slipstream) consoles. On Slipstream, this
+computer records only while a program in the guest does.
+
 ## Audio faults
 
 A broken audio pipeline on this machine can stall the window rather than just

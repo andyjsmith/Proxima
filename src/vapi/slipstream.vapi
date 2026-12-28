@@ -63,7 +63,7 @@ namespace Slip {
 
     [CCode (cname = "slip_event_kind", cprefix = "SLIP_", has_type_id = false)]
     public enum Kind {
-        STATUS, TRUST, LOGIN, CONNECTED, LOST, ASK, ENDED, CURSOR, CLIPBOARD
+        STATUS, TRUST, LOGIN, CONNECTED, LOST, ASK, ENDED, CURSOR, CLIPBOARD, ACCEPTS, RECORDING
     }
 
     [CCode (cname = "slip_event", has_type_id = false, has_copy_function = false, has_destroy_function = false)]
@@ -146,6 +146,8 @@ namespace Slip {
         public void release_all ();
         [CCode (cname = "slip_clipboard")]
         public void clipboard (string text);
+        [CCode (cname = "slip_microphone")]
+        public void microphone (bool on);
         [CCode (cname = "slip_change_settings")]
         public void change_settings (Settings* settings);
         [CCode (cname = "slip_change_screens")]

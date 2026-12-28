@@ -87,6 +87,20 @@ public int main (string[] args) {
     var window = new MainWindow (config);
     window.present ();
     Idle.add (() => { window.connect_saved (); return false; });
+#if HAVE_GST
+    // The first start of a new version looks through all plugins, which takes
+    // seconds on some computers. Without this, the first SPICE console would
+    // hold up the window for it.
+    new Thread<bool> ("gst-init", () => {
+        unowned string[]? no_args = null;
+        try {
+            Gst.init_check (ref no_args);
+        } catch (Error e) {
+            warning ("GStreamer: %s", e.message);
+        }
+        return true;
+    });
+#endif
     Timeout.add_seconds (3, () => { window.check_for_updates (true); return false; });
 
     info ("entering the main loop");

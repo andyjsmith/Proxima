@@ -31,7 +31,7 @@ Whether `qemu-guest-agent` answers inside the guest. A different agent from the 
 
 ### Audio
 
-Whether guest audio output is enabled. It needs a SPICE console and a SPICE audio device on the VM. Proxmox adds none by default, so a missing sound device is likely the reason for audio being unavailable.
+Whether guest audio output is enabled. On SPICE, it needs a SPICE audio device on the VM. Proxmox adds none by default, so a missing sound device is likely the reason for audio being unavailable.
 
 Clicking switches playback for this guest on this machine. See
 [Audio and microphone](../sharing/audio.md).
@@ -41,6 +41,8 @@ Clicking switches playback for this guest on this machine. See
 SPICE's record channel, carrying this machine's microphone into the guest. Off by default.
 
 It needs Audio to be on, because SPICE builds playback and recording together or not at all, and it needs an audio device on the VM whose codec has an input.
+
+A Slipstream console uses the sound card that `slip-proxmox on` adds instead. The microphone needs `slip-proxmox` 0.5.3 or later on the node.
 
 ### Smartcard
 
@@ -56,3 +58,9 @@ Whether a file dragged from this machine onto the console is sent to the guest.
 
 It needs a SPICE console and `spice-vdagent` running in the guest, which is
 what receives the file. See [File drag and drop](../sharing/file-drag-and-drop.md).
+
+## Protocol
+
+The protocol the console in front is using. Hover over it for the frame rate and other details.
+
+Right-click it, or click it, to pick another one. Those the guest cannot use are grayed out, with the reason in the tooltip. The choice lasts until the tab is closed. To make it stick, see [Per guest settings](../configuration/per-guest-settings.md).

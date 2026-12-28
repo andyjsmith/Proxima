@@ -145,6 +145,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
     private StatusIndicator qga_icon;
     private StatusIndicator audio_icon;
     private StatusIndicator mic_icon;
+    private bool protocol_menu_open;
     private StatusIndicator smartcard_icon;
     private StatusIndicator usb_icon;
     private StatusIndicator transfer_icon;
@@ -763,6 +764,17 @@ public class MainWindow : Gtk.Window, ShortcutHost {
 
         protocol_label = new Gtk.Label (null);
         protocol_label.xalign = 1;
+        // Either button: a word in the status bar does not say which.
+        var protocol_click = new Gtk.GestureClick ();
+        protocol_click.button = 0;
+        protocol_click.pressed.connect ((presses, x, y) => {
+            var button = protocol_click.get_current_button ();
+            if (button == Gdk.BUTTON_PRIMARY || button == Gdk.BUTTON_SECONDARY) {
+                protocol_click.set_state (Gtk.EventSequenceState.CLAIMED);
+                open_protocol_menu (x, y);
+            }
+        });
+        protocol_label.add_controller (protocol_click);
         Ui.pack (box, protocol_label, false, true, 6);
         connection_label = new Gtk.Label (null);
         connection_label.xalign = 1;
@@ -3371,6 +3383,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             options.share_clipboard = guest_switch (guest, "clipboard");
             options.play_audio = (config.get ("enable_audio") == null || config.get_bool ("enable_audio"))
                                  && guest_switch (guest, "audio");
+            options.share_microphone = options.play_audio && guest_switch (guest, "microphone");
             options.view_only = view_only;
             options.bandwidth = BandwidthLimit.index_of (pref_int (key, "bandwidth_mbps", 0));
             var slip = new SlipConsole (key, guest.name, options);
@@ -3701,45 +3714,95 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         open_console (key, true, false, automatic);
     }
 
-    /* Reopen the console in front on the other protocol. The choice lives
-     * on the tab and is forgotten when it closes; anything longer-lived is
-     * what the guest's Protocol setting is for. */
+    /* Reopen the console in front on the other protocol. */
     private void switch_console_protocol () {
         var console = current_console ();
         if (console == null || console.guest_key == "") {
             return;
         }
-        var key = console.guest_key;
-        var guest = sidebar.guests.lookup (key);
+        var guest = sidebar.guests.lookup (console.guest_key);
         if (guest != null && guest.is_container) {
-            if (console.protocol == "serial") {
-                force_vnc.add (key);
-                force_serial.remove (key);
-                set_status ("Reopening on VNC...");
-            } else {
-                force_vnc.remove (key);
-                force_serial.add (key);
-                set_status ("Reopening on the serial console...");
-            }
-        } else if (next_protocol (console, guest) == "VNC") {
-            force_vnc.add (key);
-            force_spice.remove (key);
-            force_slip.remove (key);
-            set_status ("Reopening on VNC...");
-        } else if (next_protocol (console, guest) == "Slipstream") {
+            use_protocol (console.guest_key, console.protocol == "serial" ? "vnc" : "serial");
+        } else {
+            use_protocol (console.guest_key, next_protocol (console, guest).down ());
+        }
+    }
+
+    /* Reopen a guest's console on "slipstream", "spice", "vnc" or "serial".
+     * The choice lives on the tab and is forgotten when it closes; anything
+     * longer-lived is what the guest's Protocol setting is for. It overrules
+     * the VM's own setting and the preference. */
+    private void use_protocol (string key, string protocol) {
+        force_vnc.remove (key);
+        force_spice.remove (key);
+        force_slip.remove (key);
+        force_serial.remove (key);
+        switch (protocol) {
+        case "slipstream":
             force_slip.add (key);
-            force_vnc.remove (key);
-            force_spice.remove (key);
             slip_failed.remove (key);
             set_status ("Reopening on Slipstream...");
-        } else {
-            force_vnc.remove (key);
-            force_slip.remove (key);
-            // Overrules the VM's own setting and the preference, once.
+            break;
+        case "spice":
             force_spice.add (key);
             set_status ("Reopening on SPICE...");
+            break;
+        case "serial":
+            force_serial.add (key);
+            set_status ("Reopening on the serial console...");
+            break;
+        default:
+            force_vnc.add (key);
+            set_status ("Reopening on VNC...");
+            break;
         }
         reconnect_console (key);
+    }
+
+    /* The status bar's protocol: every one this guest could have, with the
+     * one in use marked. */
+    private void open_protocol_menu (double x, double y) {
+        var console = current_console ();
+        var guest = console != null && console.guest_key != "" ? sidebar.guests.lookup (console.guest_key) : null;
+        if (console == null || guest == null || console.is_placeholder) {
+            return;
+        }
+        var menu = new Ui.Menu ();
+        var group = new GenericArray<Ui.RadioMenuItem> ();
+        if (guest.is_container) {
+            add_protocol (menu, group, console, "serial", "Serial", true, "");
+        } else {
+            add_protocol (menu, group, console, "slipstream", "Slipstream", can_use_slip (guest),
+                          SLIP_AVAILABLE ? "The node does not share this VM. Switch it on there with: slip-proxmox on %d"
+                                           .printf ((int) guest.vmid) : "This build has no Slipstream support");
+            add_protocol (menu, group, console, "spice", "SPICE", can_use_spice (guest),
+                          guest.console_note != "" ? guest.console_note : "SPICE is not available here");
+        }
+        add_protocol (menu, group, console, "vnc", "VNC", true, "");
+        // Its tooltip would cover the menu.
+        protocol_menu_open = true;
+        refresh_protocol_tooltip ();
+        menu.unmap.connect (() => {
+            protocol_menu_open = false;
+            refresh_protocol_tooltip ();
+        });
+        menu.popup_at (protocol_label, x, y);
+    }
+
+    private void add_protocol (Ui.Menu menu, GenericArray<Ui.RadioMenuItem> group, ConsoleView console,
+                               string protocol, string label, bool usable, string why_not) {
+        var item = new Ui.RadioMenuItem (group, label);
+        item.active = console.protocol == protocol;
+        // The one in use stays selectable, whatever is known by now.
+        item.sensitive = usable || item.active;
+        item.tooltip_text = item.sensitive ? "" : why_not;
+        var key = console.guest_key;
+        item.toggled.connect (() => {
+            if (item.active) {
+                use_protocol (key, protocol);
+            }
+        });
+        menu.append (item);
     }
 
     /* What the reopen entry offers: the protocols this guest has, in turn. */
@@ -4101,7 +4164,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
                 parts += part;
             }
         }
-        protocol_label.tooltip_text = string.joinv ("\n\n", parts);
+        protocol_label.tooltip_text = protocol_menu_open ? "" : string.joinv ("\n\n", parts);
     }
 
     private void set_telemetry (string text) {
@@ -4285,7 +4348,8 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         var enabled = guest_switch (guest, "microphone");
         var label = "Microphone";
         var audio = guest != null && guest.config != null ? guest.config.get_str ("audio0") : "";
-        var has_device = audio_is_spice (audio);
+        var slip = console != null && console.protocol == "slipstream";
+        var has_device = slip ? console.microphone_available () : audio_is_spice (audio);
         mic_icon.set_icon_name (has_device ? "audio-input-microphone-symbolic"
                                            : "microphone-sensitivity-muted-symbolic");
         if (guest == null || guest.is_container) {
@@ -4298,6 +4362,14 @@ public class MainWindow : Gtk.Window, ShortcutHost {
         } else if (!guest_switch (guest, "audio")) {
             set_indicator (mic_icon, Support.UNSUPPORTED, label, enabled,
                            "n/a - needs Audio on: SPICE carries both or neither", 0);
+        } else if (slip) {
+            if (has_device) {
+                set_indicator (mic_icon, Support.ON, label, enabled,
+                               enabled ? "shared - click to turn off" : "click to share it with the guest", 1);
+            } else {
+                set_indicator (mic_icon, Support.OFF, label, enabled,
+                               "no device. Switch the VM off, and on again for Slipstream with: slip-proxmox on ID", 0);
+            }
         } else if (!guest.config_loaded) {
             return;
         } else if (!has_device) {
