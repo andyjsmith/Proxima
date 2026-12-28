@@ -3384,6 +3384,7 @@ public class MainWindow : Gtk.Window, ShortcutHost {
             options.play_audio = (config.get ("enable_audio") == null || config.get_bool ("enable_audio"))
                                  && guest_switch (guest, "audio");
             options.share_microphone = options.play_audio && guest_switch (guest, "microphone");
+            options.allow_file_transfer = guest_switch (guest, "file_transfer");
             options.view_only = view_only;
             options.bandwidth = BandwidthLimit.index_of (pref_int (key, "bandwidth_mbps", 0));
             var slip = new SlipConsole (key, guest.name, options);

@@ -6,7 +6,7 @@ sidebar_position: 1
 # File drag and drop
 
 Drag a file from this machine onto a guest's console and it is sent to the
-guest over SPICE.
+guest over SPICE or [Slipstream](../using/consoles.md#slipstream).
 
 Nothing is configured on the VM for this. Unlike folder sharing, USB
 redirection or audio, there is no device to add in Proxmox: the transfer rides
@@ -16,7 +16,7 @@ on the same agent channel the clipboard uses.
 
 |                              |                                                                                                      |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
-| A SPICE console              | VNC has no channel to carry a file.                                                                  |
+| A SPICE or Slipstream console | VNC has no channel to carry a file.                                                                 |
 | `spice-vdagent` in the guest | The agent is what receives the file and writes it. On Windows this is part of the SPICE guest tools. |
 | The switch on                | On by default. See below.                                                                            |
 
@@ -32,6 +32,11 @@ service configuration.
 
 A guest with no graphical session logged in has no desktop to write to, and the
 transfer fails there.
+
+## Progress
+
+On Slipstream, transfers that take longer than a moment show their progress at
+the bottom of the console, with a button to cancel them. Folders cannot be sent.
 
 ## Turning it off
 

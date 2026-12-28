@@ -42,7 +42,7 @@ SPICE's record channel, carrying this machine's microphone into the guest. Off b
 
 It needs Audio to be on, because SPICE builds playback and recording together or not at all, and it needs an audio device on the VM whose codec has an input.
 
-A Slipstream console uses the sound card that `slip-proxmox on` adds instead. The microphone needs `slip-proxmox` 0.5.3 or later on the node.
+A Slipstream console uses the sound card that `slip-proxmox on` adds instead.
 
 ### Smartcard
 

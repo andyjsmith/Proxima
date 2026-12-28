@@ -46,12 +46,12 @@ clients**.
 [Slipstream](https://github.com/andyjsmith/slipstream) sends a VM's screen as
 H.264 video straight from the node, with exact pixels once a part of the
 picture stops moving. It suits video and animation, and connections slower than
-a LAN. Sound, clipboard, the microphone, and auto-resize work; USB, folders, file
-drag and drop, and smartcards still need SPICE.
+a LAN. Sound, clipboard, the microphone, file drag and drop, and auto-resize
+work; USB, folders, and smartcards still need SPICE.
 
 It takes three things:
 
-1. The `slip-proxmox` package on the node, and UDP port 47800 reachable from
+1. The `slip-proxmox` package 0.6.0 or later on the node, and UDP port 47800 reachable from
    this computer. If the node uses another port, set it in
    **Preferences > Console > Slipstream port**; it applies to all nodes. The connection goes to the node itself, not through the web
    interface's port.
@@ -60,10 +60,11 @@ It takes three things:
 3. Proxima 2.0 or later, from its own packages. One built by hand needs
    `libslipstream`; see [Development](../development.md).
 
-Nothing is installed in the guest, except that the clipboard needs
-`spice-vdagent` and a display with `clipboard=vnc`. Text copied in a Wayland
-program may stay inside the guest, because that agent watches the X11
-clipboard.
+The guest needs nothing for the picture, sound, and input. The clipboard (text
+and images) and file drag and drop use the same agent as SPICE: `spice-vdagent`,
+which the SPICE guest tools install on Windows. The VM's settings stay as they
+are. What is copied in a Wayland program may stay inside the guest, because that
+agent watches the X11 clipboard.
 
 There is no second login. The node asks Proxmox whether the account
 you are connected with may use this VM's console, and it is recognized by the certificate
@@ -72,7 +73,7 @@ VNC instead, and the reason is shown with the protocol.
 
 A game that hides the pointer to turn the view gets the mouse to itself with the
 first click. It comes back when the game shows its pointer again, or with
-Ctrl+Alt. The node needs `slip-proxmox` from December 2026 or later for this.
+Ctrl+Alt.
 
 **View > Slipstream Bandwidth** limits what a console uses. See
 [Console performance](../configuration/performance.md#slipstream-bandwidth).

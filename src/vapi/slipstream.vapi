@@ -63,7 +63,25 @@ namespace Slip {
 
     [CCode (cname = "slip_event_kind", cprefix = "SLIP_", has_type_id = false)]
     public enum Kind {
-        STATUS, TRUST, LOGIN, CONNECTED, LOST, ASK, ENDED, CURSOR, CLIPBOARD, ACCEPTS, RECORDING
+        STATUS, TRUST, LOGIN, CONNECTED, LOST, ASK, ENDED, CURSOR, CLIPBOARD, ACCEPTS, RECORDING,
+        NOTICE, COPIED_IMAGE, COPIED_FILES, TRANSFER, TRANSFER_ENDED
+    }
+
+    /* What Kind.ACCEPTS brings as its number. */
+    [CCode (cname = "int", cprefix = "SLIP_TAKES_", has_type_id = false)]
+    [Flags]
+    public enum Takes {
+        IMAGES, FILES, DROPS
+    }
+
+    [CCode (cname = "slip_transfer", has_type_id = false, has_copy_function = false, has_destroy_function = false)]
+    public struct Transfer {
+        public uint64 id;
+        public unowned string name;
+        public bool sending;
+        public bool dropped;
+        public uint64 done;
+        public uint64 total;
     }
 
     [CCode (cname = "slip_event", has_type_id = false, has_copy_function = false, has_destroy_function = false)]
@@ -74,6 +92,11 @@ namespace Slip {
         public unowned string? text;
         public unowned string? detail;
         public Cursor* cursor;
+        public uint8* data;
+        public size_t size;
+        public char** files;
+        public size_t file_count;
+        public Transfer* transfer;
     }
 
     [CCode (has_target = false, has_typedef = false)]
@@ -146,6 +169,12 @@ namespace Slip {
         public void release_all ();
         [CCode (cname = "slip_clipboard")]
         public void clipboard (string text);
+        [CCode (cname = "slip_copy_image")]
+        public void copy_image (uint8* png, size_t size);
+        [CCode (cname = "slip_send_files")]
+        public void send_files (char** files, size_t count);
+        [CCode (cname = "slip_cancel_transfer")]
+        public void cancel_transfer (uint64 id);
         [CCode (cname = "slip_microphone")]
         public void microphone (bool on);
         [CCode (cname = "slip_change_settings")]

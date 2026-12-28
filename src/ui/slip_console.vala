@@ -22,6 +22,7 @@ public class SlipConsoleOptions {
     public bool share_clipboard = true;
     public bool play_audio = true;
     public bool share_microphone = false;
+    public bool allow_file_transfer = true;
     public bool view_only = false;
     /* A position in BandwidthLimit.MBPS. */
     public int bandwidth = 0;
@@ -39,6 +40,7 @@ public class SlipConsole : ConsoleView {
     private bool was_connected;
     private bool over;
     private bool takes_microphone;
+    private Slip.Takes takes;
     private string tried_ticket = "";
 
     // Written by the library's thread, under the lock.
@@ -56,6 +58,7 @@ public class SlipConsole : ConsoleView {
 
     private GuestView view;
     private ConsoleStatusPanel panel;
+    private TransferPanel transfers;
     private Gdk.Clipboard clipboard;
     private ulong clipboard_handler;
     private Gdk.ContentProvider? from_guest;
@@ -99,6 +102,14 @@ public class SlipConsole : ConsoleView {
         panel = new ConsoleStatusPanel ();
         panel.reconnect.connect (() => reconnect_requested ());
         overlay.add_overlay (panel);
+        transfers = new TransferPanel ();
+        transfers.canceled.connect ((id) => {
+            if (client != null) {
+                client.cancel_transfer (id);
+            }
+        });
+        overlay.add_overlay (transfers);
+        accept_files ();
         Ui.pack (this, overlay, true);
         panel.show_message (CONNECTING_TITLE, "Opening the console session.", CONNECTING_ICON, false, null, true);
 
@@ -124,6 +135,7 @@ public class SlipConsole : ConsoleView {
         case "clipboard":
         case "audio":
         case "microphone":
+        case "file_transfer":
         case "bandwidth_limit":
             return true;
         default:
@@ -211,12 +223,28 @@ public class SlipConsole : ConsoleView {
             self.take_cursor (event->cursor);
             return;
         }
+        if (event->kind == Slip.Kind.COPIED_IMAGE) {
+            var copy = new uint8[event->size];
+            Memory.copy (copy, event->data, event->size);
+            var png = new Bytes.take ((owned) copy);
+            Idle.add (() => { self.take_image (png); return false; });
+            return;
+        }
+        if (event->kind == Slip.Kind.TRANSFER || event->kind == Slip.Kind.TRANSFER_ENDED) {
+            Slip.Transfer now = *event->transfer;
+            var name = now.name;
+            var ends = event->kind == Slip.Kind.TRANSFER_ENDED;
+            var why = event->text;
+            Idle.add (() => { self.follow_transfer (now, name, ends, why); return false; });
+            return;
+        }
         var kind = event->kind;
         var flag = event->flag;
+        var number = event->number;
         var text = event->text ?? "";
         Idle.add (() => {
             if (!self.closed) {
-                self.handle (kind, flag, text);
+                self.handle (kind, flag, number, text);
             }
             return false;
         });
@@ -277,7 +305,7 @@ public class SlipConsole : ConsoleView {
         }
     }
 
-    private void handle (Slip.Kind kind, bool flag, string text) {
+    private void handle (Slip.Kind kind, bool flag, uint32 number, string text) {
         switch (kind) {
         case Slip.Kind.STATUS:
             panel.show_message (CONNECTING_TITLE, text, CONNECTING_ICON, false, null, true);
@@ -298,7 +326,12 @@ public class SlipConsole : ConsoleView {
             break;
         case Slip.Kind.ACCEPTS:
             takes_microphone = flag;
+            takes = (Slip.Takes) number;
             capabilities_changed ();
+            offer_clipboard.begin ();
+            break;
+        case Slip.Kind.NOTICE:
+            report (text);
             break;
         case Slip.Kind.RECORDING:
             if (is_connected && options.share_microphone) {
@@ -352,6 +385,20 @@ public class SlipConsole : ConsoleView {
         }
     }
 
+    private void take_image (Bytes png) {
+        if (closed || !options.share_clipboard) {
+            return;
+        }
+        try {
+            var value = Value (typeof (Gdk.Texture));
+            value.set_object (Gdk.Texture.from_bytes (png));
+            from_guest = new Gdk.ContentProvider.for_value (value);
+            clipboard.set_content (from_guest);
+        } catch (Error e) {
+            debug ("the guest's image could not be read: %s", e.message);
+        }
+    }
+
     private void ask_trust (bool changed_identity, string identity) {
         var lines = new StringBuilder ();
         for (int i = 0; i < identity.length; i += 4) {
@@ -378,6 +425,7 @@ public class SlipConsole : ConsoleView {
         view.stale_picture = true;
         view.release_input ();
         close_client ();
+        transfers.clear ();
         panel.show_message (was_connected ? "Connection closed" : "Could not open the console", reason);
         report (reason);
         agent_changed (false);
@@ -444,6 +492,10 @@ public class SlipConsole : ConsoleView {
         var formats = clipboard.formats;
         if (!formats.contain_gtype (typeof (string)) && !formats.contain_mime_type ("text/plain;charset=utf-8")
             && !formats.contain_mime_type ("text/plain")) {
+            if (Slip.Takes.IMAGES in takes
+                && (formats.contain_gtype (typeof (Gdk.Texture)) || formats.contain_mime_type ("image/png"))) {
+                yield offer_image ();
+            }
             return;
         }
         try {
@@ -454,6 +506,74 @@ public class SlipConsole : ConsoleView {
         } catch (Error e) {
             debug ("clipboard text not read: %s", e.message);
         }
+    }
+
+    private async void offer_image () {
+        try {
+            var picture = yield clipboard.read_texture_async (null);
+            if (picture == null) {
+                return;
+            }
+            // Packing a large one takes a moment, which the window should not wait for.
+            Bytes? png = null;
+            var thread = new Thread<bool> ("slip-image", () => {
+                png = picture.save_to_png_bytes ();
+                Idle.add (offer_image.callback);
+                return true;
+            });
+            yield;
+            thread.join ();
+            if (client != null && options.share_clipboard) {
+                client.copy_image (png.get_data (), png.get_size ());
+            }
+        } catch (Error e) {
+            debug ("clipboard image not read: %s", e.message);
+        }
+    }
+
+    // -- dropped files -------------------------------------------------------------
+
+    private void accept_files () {
+        var drop = new Gtk.DropTarget (typeof (Gdk.FileList), Gdk.DragAction.COPY);
+        drop.accept.connect ((offer) => options.allow_file_transfer && !view_only && file_transfer_available ()
+                                        && offer.formats.contain_gtype (typeof (Gdk.FileList)));
+        drop.drop.connect ((value, x, y) => {
+            string[] paths = {};
+            foreach (var file in ((Gdk.FileList) value.get_boxed ()).get_files ()) {
+                var path = file.get_path ();
+                if (path != null) {
+                    paths += path;
+                }
+            }
+            if (paths.length == 0 || client == null || !options.allow_file_transfer) {
+                return false;
+            }
+            client.send_files ((char**) paths, paths.length);
+            return true;
+        });
+        view.add_controller (drop);
+    }
+
+    private void follow_transfer (Slip.Transfer now, string name, bool ends, string? why) {
+        if (closed || over) {
+            return;
+        }
+        if (!ends) {
+            transfers.show_transfer (now.id, name, now.done, now.total);
+            return;
+        }
+        transfers.remove_transfer (now.id);
+        if (why != null) {
+            report ("could not send %s: %s".printf (name, why));
+        } else if (now.done < now.total) {
+            report ("canceled sending %s".printf (name));
+        } else if (now.dropped) {
+            report ("sent %s".printf (name));
+        }
+    }
+
+    public override bool file_transfer_available () {
+        return is_connected && Slip.Takes.DROPS in takes;
     }
 
     public override bool send_keys (uint32[] keysyms) {
@@ -541,6 +661,9 @@ public class SlipConsole : ConsoleView {
         case "audio":
             options.play_audio = enabled;
             settings_changed ();
+            return true;
+        case "file_transfer":
+            options.allow_file_transfer = enabled;
             return true;
         case "microphone":
             options.share_microphone = enabled;
@@ -630,6 +753,87 @@ public class SlipConsole : ConsoleView {
         clipboard.disconnect (clipboard_handler);
         view.clear_source ();
         close_client ();
+    }
+}
+
+/* How far files are on their way, at the bottom of the console, each with a
+ * way to stop it. The library tells of them only once they take a while. */
+private class TransferPanel : Gtk.Box {
+    public signal void canceled (uint64 id);
+
+    private class Row {
+        public uint64 id;
+        public Gtk.Box box;
+        public Gtk.Label label;
+        public Gtk.ProgressBar bar;
+    }
+
+    private GenericArray<Row> rows = new GenericArray<Row> ();
+
+    public TransferPanel () {
+        Object (orientation: Gtk.Orientation.VERTICAL, spacing: 8);
+        halign = Gtk.Align.CENTER;
+        valign = Gtk.Align.END;
+        margin_bottom = 24;
+        add_css_class ("console-status");
+        visible = false;
+    }
+
+    public void show_transfer (uint64 id, string name, uint64 done, uint64 total) {
+        var row = find (id);
+        if (row == null) {
+            row = add_row (id);
+        }
+        row.label.label = "Sending %s: %s of %s".printf (name, format_size (done), format_size (total));
+        row.bar.fraction = total > 0 ? ((double) done / total).clamp (0, 1) : 0;
+    }
+
+    public void remove_transfer (uint64 id) {
+        var row = find (id);
+        if (row != null) {
+            remove (row.box);
+            rows.remove (row);
+        }
+        visible = rows.length > 0;
+    }
+
+    public void clear () {
+        while (rows.length > 0) {
+            remove_transfer (rows[0].id);
+        }
+    }
+
+    private Row? find (uint64 id) {
+        foreach (var row in rows.data) {
+            if (row.id == id) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private Row add_row (uint64 id) {
+        var row = new Row ();
+        row.id = id;
+        row.box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 12);
+        var text = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
+        row.label = new Gtk.Label (null);
+        row.label.ellipsize = Pango.EllipsizeMode.MIDDLE;
+        row.label.width_chars = 40;
+        row.label.max_width_chars = 40;
+        row.label.xalign = 0;
+        row.bar = new Gtk.ProgressBar ();
+        Ui.pack (text, row.label);
+        Ui.pack (text, row.bar);
+        Ui.pack (row.box, text, true);
+        var stop = new Gtk.Button.with_label ("Cancel");
+        stop.valign = Gtk.Align.CENTER;
+        stop.clicked.connect (() => canceled (id));
+        Ui.pack (row.box, stop);
+        Ui.pack (this, row.box);
+        rows.add (row);
+        visible = true;
+        return row;
     }
 }
 
