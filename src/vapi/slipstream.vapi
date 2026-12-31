@@ -13,6 +13,11 @@ namespace Slip {
         SPEED, LOW_CPU, LOW_BANDWIDTH
     }
 
+    [CCode (cname = "int", cprefix = "SLIP_SIZE_", has_type_id = false)]
+    public enum Size {
+        AUTO, VIEWER, HOST
+    }
+
     [SimpleType]
     [CCode (cname = "slip_settings", has_type_id = false, has_copy_function = false, has_destroy_function = false)]
     public struct Settings {
@@ -22,6 +27,7 @@ namespace Slip {
         public bool exact;
         public bool sound;
         public Mode mode;
+        public Size size;
     }
 
     [CCode (cname = "slip_screen", has_type_id = false, has_copy_function = false, has_destroy_function = false)]
